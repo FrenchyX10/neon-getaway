@@ -223,7 +223,12 @@ const player = {
   model: null,
   foot: null,
 };
+let playerMode = 'driving';
 let onFoot = false;
+function setPlayerMode(next) {
+  playerMode = next === 'onFoot' ? 'onFoot' : 'driving';
+  onFoot = playerMode === 'onFoot';
+}
 let weapon = 1;
 let footBob = 0;
 let smokeT = 0;
@@ -1201,7 +1206,7 @@ function inSafehouse() {
   if (!pointInBox(player.x, player.z, box)) return false;
   let inside = 0;
   for (const [x, z] of carCorners()) if (pointInBox(x, z, box)) inside++;
-  return inside >= 3;
+  return inside >= 2;
 }
 
 let dlg = null;
@@ -1305,8 +1310,8 @@ function bust() {
   player.vx = 0;
   player.vz = 0;
   player.jumpT = -1;
-  if (onFoot) {
-    onFoot = false;
+  if (playerMode === 'onFoot') {
+    setPlayerMode('driving');
     parked.active = false;
     if (player.foot) player.foot.visible = false;
     player.length = carLength;
@@ -1742,7 +1747,7 @@ function updateCops(dt) {
       let tz = dz / dist;
       const f = forwardXZ(c.yaw);
       const r = rightXZ(c.yaw);
-      const charging = stars > 0 && dist < 30;
+      const charging = stars > 0 && dist < 46;
       if (!charging && blocked(c.x + f.x * 8, c.z + f.z * 8, c.radius * 0.9)) {
         const leftBlocked = blocked(c.x - r.x * 5, c.z - r.z * 5, c.radius);
         const rightBlocked = blocked(c.x + r.x * 5, c.z + r.z * 5, c.radius);
@@ -1758,11 +1763,11 @@ function updateCops(dt) {
       const ff = forwardXZ(c.yaw);
       let maxS = (26 + stars * 3) * (c.kind === 'swat' ? 0.8 : 1);
       let accel = 42;
-      if (stars > 0 && dist < 32) {
-        accel = 78;
-        maxS = Math.max(maxS, 36 + stars * 2);
-        c.vx += (dx / dist) * 36 * dt;
-        c.vz += (dz / dist) * 36 * dt;
+      if (stars > 0 && dist < 48) {
+        accel = 96;
+        maxS = Math.max(maxS, 40 + stars * 3);
+        c.vx += (dx / dist) * 58 * dt;
+        c.vz += (dz / dist) * 58 * dt;
       }
       c.vx += ff.x * accel * dt;
       c.vz += ff.z * accel * dt;
@@ -2047,7 +2052,7 @@ function toggleFoot() {
     player.length = 0.7;
     player.width = 0.7;
     player.height = 1.7;
-    onFoot = true;
+    setPlayerMode('onFoot');
     if (player.foot) player.foot.visible = true;
     toast('On foot.');
   } else if (parked.active && hypot(player.x - parked.x, player.z - parked.z) < 6.5) {
@@ -2060,7 +2065,7 @@ function toggleFoot() {
     player.length = carLength;
     player.width = carWidth;
     player.height = carHeight;
-    onFoot = false;
+    setPlayerMode('driving');
     parked.active = false;
     if (player.foot) player.foot.visible = false;
     toast('Back in the seat.');
@@ -2206,7 +2211,7 @@ function updatePlayer(dt, edge) {
   bribeCd = Math.max(0, bribeCd - dt);
   fireCd = Math.max(0, fireCd - dt);
   const st = stats();
-  if (onFoot) {
+  if (playerMode === 'onFoot') {
     if (edge.repair) useRepair();
     updateOnFoot(dt);
     return;
@@ -2414,6 +2419,16 @@ function doInteract() {
     }
   }
   if (inSafehouse()) openShop();
+}
+function checkRingEntry() {
+  if (mode !== 'play' || mission || stars > 0) return;
+  for (const m of MISSIONS) {
+    if (m.cool > 0) continue;
+    if (hypot(player.x - m.x, player.z - m.z) < 7.2) {
+      startMission(m);
+      return;
+    }
+  }
 }
 
 const mapCanvas = $('minimap');
@@ -2962,7 +2977,8 @@ function mountCityArt() {
     if (m.id === 'vault' || m.id === 'casino' || m.id === 'museum') continue;
     const tpl = (m.stars >= 3 && templates.towerB) ? templates.towerB : (templates.shop || templates.towerA);
     if (!tpl || !m.landmark) continue;
-    m.landmark.visible = false;
+    scene.remove(m.landmark);
+    m.landmark = null;
     const yaw = yawToFace(m.x - m.lot.x, m.z - m.lot.z);
     placeStatic(tpl, m.lot.x, m.lot.z, yaw);
     m.tag.position.y = tpl.userData.sy + 1.1;
@@ -3057,6 +3073,9 @@ function buildBankInterior(ox, oz, yaw) {
   const at = worldFromLocal(ox, oz, yaw, 0, -1.35);
   const bagSpots = [];
   for (let i = 0; i < 5; i++) bagSpots.push(worldFromLocal(ox, oz, yaw, (i - 2) * 0.7, -0.72));
+  orientedSolid(ox, oz, yaw, -4.6, -2.4, 0.45, 5.4, 3.2);
+  orientedSolid(ox, oz, yaw, 4.6, -2.4, 0.45, 5.4, 3.2);
+  buildCity.vaultShell = orientedSolid(ox, oz, yaw, 0, -0.2, 9.2, 0.45, 3.2);
   buildCity.vaultDoor = {
     mesh: doorMesh,
     solid: orientedSolid(ox, oz, yaw, 0, -1.35, 3.4, 0.4, 2.6),
@@ -3099,8 +3118,13 @@ function armGarage(mesh, yaw) {
   if (Math.abs(f.x) >= Math.abs(f.z)) {
     if (f.x > 0) inside.minX = cx + 0.15;
     else inside.maxX = cx - 0.15;
-  } else if (f.z > 0) inside.minZ = cz + 0.15;
-  else inside.maxZ = cz - 0.15;
+  } else if (f.z > 0) {
+    inside.minZ = cz + 0.15;
+    inside.maxZ = b.max.z + 1.6;
+  } else {
+    inside.maxZ = cz - 0.15;
+    inside.minZ = b.min.z - 1.6;
+  }
   buildCity.garageInside = inside;
   bootLog('garage inside ' + inside.minX.toFixed(1) + ',' + inside.minZ.toFixed(1));
 }
@@ -3110,15 +3134,15 @@ function mountProps() {
   if (templates.bank) {
     const m = MISSIONS.find((item) => item.id === 'vault');
     if (m && m.landmark) {
-      m.landmark.visible = false;
+      scene.remove(m.landmark);
+      m.landmark = null;
       if (m.pillar) m.pillar.visible = false;
       m.solid.dead = true;
-      const yaw = yawToFace(m.x - m.lot.x, m.z - m.lot.z);
+      const yaw = 0;
       const mesh = placeStatic(templates.bank, m.lot.x, m.lot.z, yaw);
-      m.solid = solidFromMesh(mesh, 0.72, true, yaw);
-      solids.push(m.solid);
-      m.tag.position.y = templates.bank.userData.sy + 1.1;
       buildBankInterior(m.lot.x, m.lot.z, yaw);
+      m.solid = buildCity.vaultShell;
+      m.tag.position.y = templates.bank.userData.sy + 1.1;
       bootLog('bank ' + templates.bank.userData.sx.toFixed(1) + 'x' + templates.bank.userData.sy.toFixed(1));
     }
   }
@@ -3126,7 +3150,8 @@ function mountProps() {
     for (const id of ['casino', 'museum']) {
       const m = MISSIONS.find((item) => item.id === id);
       if (!m || !m.landmark) continue;
-      m.landmark.visible = false;
+      scene.remove(m.landmark);
+      m.landmark = null;
       if (m.pillar) m.pillar.visible = false;
       m.solid.dead = true;
       const yaw = yawToFace(m.x - m.lot.x, m.z - m.lot.z);
@@ -3490,6 +3515,7 @@ function frame(now) {
   if (slowLeft > 0) slowLeft = Math.max(0, slowLeft - dt);
   const sim = dt * (slowLeft > 0 ? 0.42 : 1);
   updatePlayer(sim, edge);
+  checkRingEntry();
   updateCops(sim);
   updateHazards(sim);
   updateMission(sim);
@@ -3616,7 +3642,7 @@ function bootVehicles(car, police, van, extras) {
         const door = buildCity.vaultDoor;
         const g = buildCity.garageDoor;
         return {
-          onFoot, weapon, x: player.x, z: player.z, yaw: player.yaw,
+          playerMode, onFoot, weapon, x: player.x, z: player.z, yaw: player.yaw,
           stars, carried, cash, armor, mode, inside: inSafehouse(),
           shop: !$('shop').hidden,
           vault: door ? { x: door.x, z: door.z, hp: door.hp, opened: door.opened } : null,

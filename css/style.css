@@ -484,9 +484,21 @@ h2 { margin: 18px 0 6px; font-size: 15px; letter-spacing: 0.16em; color: var(--m
   background: rgba(61, 240, 255, 0.38);
 }
 
-#exit-btn, #interact-btn { grid-column: 1 / -1; height: 48px; }
-#exit-btn { border-color: var(--cyan); color: var(--cyan); }
-#interact-btn { border-color: var(--gold); color: var(--gold); }
+#interact-btn { grid-column: 1 / -1; height: 48px; border-color: var(--gold); color: var(--gold); }
+#exit-btn {
+  position: fixed;
+  z-index: 7;
+  left: 50%;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  min-width: 168px;
+  height: 44px;
+  border-radius: 999px;
+  border: 2px solid var(--cyan);
+  color: var(--cyan);
+  background: rgba(8, 12, 24, 0.82);
+}
+body.touch #exit-btn { bottom: calc(248px + env(safe-area-inset-bottom)); }
 
 #hotbar {
   position: fixed;
