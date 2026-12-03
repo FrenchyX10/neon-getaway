@@ -22,13 +22,13 @@ Then open `http://127.0.0.1:8080/`. Add `?selftest=1` to log a short drive check
 
 ## Controls
 
-Keyboard: WASD or arrows to drive, A and D to steer, Space or Shift for nitro, F to fire the roof turret, Q oil, R EMP, G repair, B bribe, E to talk or start a job or open the garage, M to mute, Esc or Help to pause and read stats.
+Keyboard: WASD or arrows to drive, A and D to steer, Space or Shift for nitro, click or the Fire button for the roof turret, F to exit or enter the car, Q oil, R EMP, G repair, B bribe, E to talk or start a job or open the garage, M to mute, Esc or Help to pause and read stats. On foot, 1 is the blaster, 2 is the SMG, and 3 is an EMP grenade. Click or Fire shoots.
 
-On a tablet (coarse pointer or no hover), a steering stick sits on the left and gas, brake, nitro, and fire sit on the right.
+On a tablet (coarse pointer or no hover), a steering stick sits on the left. Gas, brake, nitro, fire, and Exit/Enter Car sit on the right. Rob appears next to a mission ring.
 
 ## What is in the city
 
-Eleven paved roads cross the map, with lane markings, intersections, four jump ramps, and neon block towers. The green pad at the origin is the safehouse. Twelve glowing rings start the jobs:
+Eleven paved roads cross the map, with instanced asphalt tiles, intersections, four jump ramps, and instanced neon towers and shop blocks. The safehouse is a drive-in garage beside the origin. Twelve glowing rings start the jobs:
 
 1. Central Bank Vault Smash
 2. Armored Convoy Intercept
@@ -43,9 +43,11 @@ Eleven paved roads cross the map, with lane markings, intersections, four jump r
 11. Harbor Contraband Pickup
 12. Rival Crew Turf Sabotage
 
-Loot stays in the trunk until you lose the tail and roll onto the green pad. Wrecked cops, ramps, drifts, street props, and random cash trucks also pay into the trunk. A long drift climbs a 2x, 3x, then 5x multiplier and refills nitro. Mystery crates grant 2x Damage, Shield, or Infinite Nitro for 20 seconds.
+Loot stays in the trunk until you drive the car inside the garage. That shuts the bay door, clears wanted stars, banks the cash, and opens the upgrade shop. Wrecked cops, ramps, drifts, street props, and random cash trucks also pay into the trunk. A long drift climbs a 2x, 3x, then 5x multiplier and refills nitro. Mystery crates grant 2x Damage, Shield, or Infinite Nitro for 20 seconds.
 
-Wanted level runs from 1 to 5 stars. Higher heat adds interceptors, roadblocks, spike strips, and SWAT vans. Hide at the safehouse, or fight with the turret, nitro rams, oil, and EMP.
+Step out of the car with F (or Exit/Enter Car) to walk. The Central Bank has a real lobby: counters, a laser grid, a vault door, and cash bags. Shoot the vault, hit it with an EMP grenade, or press E up close, then walk over the bags and get back to the car. The other eleven rings still start and pay out with E or Rob.
+
+Wanted level runs from 1 to 5 stars. Higher heat adds interceptors, roadblocks, spike strips, and SWAT vans. Police cars accelerate into rams that crack armor, throw sparks, and shake the camera. Low armor trails smoke. Hide inside the garage, or fight with the turret, nitro rams, oil, and EMP.
 
 The garage spends banked cash on speed, handling, armor, nitro, turret rate, turret damage, repair, EMP, and bribe. Paint, underglow, and the armored van are in the same shop. Cash and upgrades save in `localStorage` under `neon-getaway-save-v1`, including cops wrecked, heists finished, cash earned, and longest drift. Ranks run from Rookie Driver to City Kingpin.
 
@@ -53,6 +55,6 @@ The garage spends banked cash on speed, handling, armor, nitro, turret rate, tur
 
 Vehicles, kept as generated: `assets/player_car.glb`, `assets/police_car.glb`, `assets/heist_van.glb`.
 
-Buildings and props: `assets/bank_building.glb`, `assets/safehouse.glb`, `assets/casino_museum.glb`, `assets/npc_fixer.glb`, `assets/cash_pallet.glb`. Each of those five is under 8,000 triangles. Roads, towers, ramps, lamps, hydrants, and cones are lightweight Three.js geometry so the iPad is not loading a whole city of unique meshes.
+Buildings and props: `assets/bank_building.glb`, `assets/safehouse.glb`, `assets/casino_museum.glb`, `assets/npc_fixer.glb`, `assets/cash_pallet.glb`. The city grid uses `assets/road_straight.glb`, `assets/road_intersection.glb`, `assets/skyscraper_a.glb`, `assets/skyscraper_b.glb`, and `assets/shop_block.glb` as instances. `assets/bank_exterior.glb`, `assets/safehouse_garage.glb`, `assets/player_character.glb`, and `assets/street_props.glb` are the vault, the drive-in garage, the on-foot runner, and the sidewalk pack. Those modular models stay under 6,000 triangles with textures at 512. Ramps and breakable cones stay lightweight Three.js geometry.
 
 Sound is synthesized with the Web Audio API. There are no audio files.

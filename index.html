@@ -52,15 +52,16 @@
   <section id="title">
     <div class="panel">
       <h1>NEON<br>GETAWAY</h1>
-      <p class="lede">Twelve heists. One green safehouse. Bank the trunk or the city takes it back.</p>
+      <p class="lede">Twelve heists. Drive into the garage to bank the trunk. Step out and walk the vault.</p>
       <button id="start" type="button" disabled>Loading the city…</button>
       <div class="help-grid">
         <div><strong>Drive</strong><br>WASD or arrows. A / D steer.</div>
         <div><strong>Nitro</strong><br>Space or Shift. Rams hit harder.</div>
-        <div><strong>Turret</strong><br>F auto-aims the nearest cop.</div>
+        <div><strong>Turret</strong><br>Click or Fire while driving. It auto-aims the nearest cop.</div>
+        <div><strong>On foot</strong><br>F, or Exit/Enter Car. 1 blaster, 2 SMG, 3 EMP grenade.</div>
         <div><strong>Gadgets</strong><br>Q oil, R EMP, G repair, B bribe.</div>
-        <div><strong>Talk / job</strong><br>E near an NPC or a mission ring.</div>
-        <div><strong>Bank loot</strong><br>Lose the tail, roll into the green pad.</div>
+        <div><strong>Talk / job</strong><br>E or Rob near an NPC or a mission ring.</div>
+        <div><strong>Bank loot</strong><br>Drive the car inside the garage bay.</div>
         <div><strong>Stunts</strong><br>Ramps pay air time. A long drift climbs 2x, 3x, 5x and refills nitro.</div>
         <div><strong>Street</strong><br>Lamps, hydrants, and cones pay on impact. Mystery crates grant a power-up.</div>
       </div>
@@ -91,8 +92,9 @@
       <div id="pause-stats"></div>
       <div class="help-grid">
         <div><strong>Drive</strong><br>WASD or arrows. A / D steer. Space is nitro.</div>
-        <div><strong>Fight</strong><br>F turret, Q oil, R EMP, G repair, B bribe.</div>
-        <div><strong>Talk / job</strong><br>E near an NPC or a mission ring.</div>
+        <div><strong>Fight</strong><br>Click or Fire for the turret. On foot, 1 blaster, 2 SMG, 3 EMP.</div>
+        <div><strong>On foot</strong><br>F or Exit/Enter Car. Walk into the bank, then back to the seat.</div>
+        <div><strong>Talk / job</strong><br>E or Rob near an NPC or a mission ring.</div>
         <div><strong>Rank</strong><br>Wrecks, heists, cash earned, and drift time promote you to City Kingpin.</div>
       </div>
       <button id="pause-resume" type="button">Resume</button>
@@ -107,10 +109,17 @@
     </div>
   </section>
 
+  <div id="hotbar" hidden>
+    <button type="button" data-w="1">1 BLASTER</button>
+    <button type="button" data-w="2">2 SMG</button>
+    <button type="button" data-w="3">3 EMP</button>
+  </div>
+
   <div id="touch" hidden>
     <div id="stick" class="stick"><div id="knob"></div></div>
     <div id="actions">
-      <button id="interact-btn" type="button" hidden>TALK / START</button>
+      <button id="exit-btn" type="button">EXIT CAR</button>
+      <button id="interact-btn" type="button" hidden>ROB</button>
       <button type="button" data-tap="oil">OIL</button>
       <button type="button" data-tap="emp">EMP</button>
       <button type="button" data-tap="repair">FIX</button>

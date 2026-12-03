@@ -221,22 +221,33 @@ const player = {
   jumpT: -1,
   mesh: null,
   model: null,
+  foot: null,
 };
+let onFoot = false;
+let weapon = 1;
+let footBob = 0;
+let smokeT = 0;
+let mouseFire = false;
+const parked = { x: 0, z: 22, yaw: 0, active: false };
+let carLength = 4.7;
+let carWidth = 2.05;
+let carHeight = 1.6;
+const smokes = [];
 
 const keys = new Set();
 const held = { gas: false, brake: false, nitro: false, fire: false };
-const edges = { interact: false, oil: false, emp: false, repair: false, bribe: false };
+const edges = { interact: false, oil: false, emp: false, repair: false, bribe: false, exit: false };
 let stickX = 0;
 
 function consumeEdges() {
   const e = Object.assign({}, edges);
-  edges.interact = edges.oil = edges.emp = edges.repair = edges.bribe = false;
+  edges.interact = edges.oil = edges.emp = edges.repair = edges.bribe = edges.exit = false;
   return e;
 }
 function gasOn() { return held.gas || keys.has('KeyW') || keys.has('ArrowUp') || (SELFTEST && !testDone); }
 function brakeOn() { return held.brake || keys.has('KeyS') || keys.has('ArrowDown'); }
 function nitroHeld() { return held.nitro || keys.has('Space') || keys.has('ShiftLeft') || keys.has('ShiftRight'); }
-function fireHeld() { return held.fire || keys.has('KeyF'); }
+function fireHeld() { return held.fire || mouseFire; }
 function steerInput() {
   let s = -stickX;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) s += 1;
@@ -256,6 +267,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   keys.add(e.code);
   if (e.code === 'KeyE') edges.interact = true;
+  if (e.code === 'KeyF') edges.exit = true;
   if (e.code === 'KeyQ') edges.oil = true;
   if (e.code === 'KeyR') edges.emp = true;
   if (e.code === 'KeyG') edges.repair = true;
@@ -271,6 +283,11 @@ window.addEventListener('keydown', (e) => {
       const btn = $('dlg-choices').children[n];
       if (btn) btn.click();
     }
+  } else if (onFoot && mode === 'play') {
+    if (e.code === 'Digit1') weapon = 1;
+    if (e.code === 'Digit2') weapon = 2;
+    if (e.code === 'Digit3') weapon = 3;
+    syncFootUi();
   }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -304,6 +321,17 @@ function bindHolds() {
   $('interact-btn').addEventListener('pointerdown', (e) => {
     e.preventDefault();
     edges.interact = true;
+  });
+  $('exit-btn').addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    edges.exit = true;
+  });
+  $('hotbar').addEventListener('pointerdown', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    e.preventDefault();
+    weapon = Number(btn.dataset.w) || 1;
+    syncFootUi();
   });
   const stick = $('stick');
   const knob = $('knob');
@@ -428,22 +456,29 @@ $('mute-btn').textContent = save.mute ? 'Muted' : 'Sound';
 $('mute-btn').addEventListener('click', () => { startAudio(); toggleMute(); });
 
 const renderer = new THREE.WebGLRenderer({ antialias: !TOUCH_UI, powerPreference: 'high-performance', stencil: false });
-let pixelCap = TOUCH_UI ? 1.25 : Math.min(window.devicePixelRatio || 1, 1.5);
+let pixelCap = Math.min(window.devicePixelRatio || 1, 1.5);
 renderer.setPixelRatio(pixelCap);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 renderer.domElement.id = 'c';
 $('view').appendChild(renderer.domElement);
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.button != null && e.button !== 0) return;
+  if (!started || mode !== 'play') return;
+  mouseFire = true;
+});
+window.addEventListener('pointerup', () => { mouseFire = false; });
+window.addEventListener('pointercancel', () => { mouseFire = false; });
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x07060f);
-scene.fog = new THREE.Fog(0x07060f, 55, 230);
-const camera = new THREE.PerspectiveCamera(62, 1, 0.12, 380);
+scene.background = new THREE.Color(0xe07860);
+scene.fog = new THREE.Fog(0xe07860, 100, 300);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.12, 520);
 const cam = { x: 0, y: 8, z: 36 };
-const hemi = new THREE.HemisphereLight(0x6d88c8, 0x1a0a18, 0.95);
+const hemi = new THREE.HemisphereLight(0xc4a0ff, 0x3a1848, 1.2);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff4e5, 1.15);
+const sun = new THREE.DirectionalLight(0xffd0ea, 1.25);
 sun.position.set(-40, 80, 30);
 scene.add(sun);
 
@@ -539,21 +574,48 @@ function instanced(geo, mat, items) {
   return mesh;
 }
 
+function addSky() {
+  const geo = new THREE.SphereGeometry(300, 28, 16);
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const zenith = new THREE.Color(0x7a3d90);
+  const mid = new THREE.Color(0xe07080);
+  const horizon = new THREE.Color(0xff9158);
+  const below = new THREE.Color(0x4a2860);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 300;
+    if (y > 0.62) c.copy(zenith).lerp(mid, 1 - (y - 0.62) / 0.38);
+    else if (y > 0.04) c.copy(mid).lerp(horizon, 1 - (y - 0.04) / 0.58);
+    else if (y > -0.04) c.copy(horizon).lerp(below, (-y) / 0.04);
+    else c.copy(below);
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const sky = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false }));
+  scene.add(sky);
+}
+
 function buildCity() {
+  addSky();
   const grid = document.createElement('canvas');
   grid.width = 128; grid.height = 128;
   const gg = grid.getContext('2d');
-  gg.fillStyle = '#12121c';
+  gg.fillStyle = '#3a3652';
   gg.fillRect(0, 0, 128, 128);
-  gg.strokeStyle = '#1b1b2a';
+  gg.strokeStyle = '#524c6e';
   gg.strokeRect(0, 0, 128, 128);
   const gridTex = new THREE.CanvasTexture(grid);
   gridTex.wrapS = gridTex.wrapT = THREE.RepeatWrapping;
   gridTex.repeat.set(36, 36);
   gridTex.colorSpace = THREE.SRGBColorSpace;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), new THREE.MeshLambertMaterial({ map: gridTex }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), new THREE.MeshLambertMaterial({ map: gridTex, color: 0xffffff }));
   ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.02;
   scene.add(ground);
+  buildCity.roadStrips = [];
 
   const roadCanvas = document.createElement('canvas');
   roadCanvas.width = 64; roadCanvas.height = 128;
@@ -583,13 +645,16 @@ function buildCity() {
     ns.rotation.x = -Math.PI / 2;
     ns.position.set(r, 0.03, 0);
     scene.add(ns);
+    buildCity.roadStrips.push(ns);
     const ew = new THREE.Mesh(ewGeo, ewMat);
     ew.rotation.x = -Math.PI / 2;
     ew.position.set(0, 0.035, r);
     scene.add(ew);
+    buildCity.roadStrips.push(ew);
   }
 
   const rng = mulberry32(20261202);
+  buildCity.blocks = [];
   const facades = [0x241433, 0x1a1030, 0x102033, 0x2a1428].map((c) => []);
   const windows = [0x14f1ff, 0xff2bd6, 0x8cff6b, 0xffc14d].map(() => []);
   let buildingCount = 0;
@@ -614,19 +679,48 @@ function buildCity() {
         windows[ci].push({ x: x + bw / 2 + 0.06, y: bh * 0.55, z, sx: 0.12, sy: bh * 0.42, sz: bd * 0.5 });
         windows[(ci + 1) % 4].push({ x, y: bh + 0.08, z, sx: bw * 0.85, sy: 0.1, sz: 0.22 });
         solids.push({ minX: x - bw / 2, maxX: x + bw / 2, minZ: z - bd / 2, maxZ: z + bd / 2, h: bh });
+        buildCity.blocks.push({ x, z, bw, bd, bh, ry: ((ix * 3 + iz + k) % 4) * (Math.PI / 2) });
         buildingCount++;
       }
     }
   }
   const facadeColors = [0x241433, 0x1a1030, 0x102033, 0x2a1428];
   const neonColors = [0x14f1ff, 0xff2bd6, 0x8cff6b, 0xffc14d];
+  buildCity.boxArt = [];
   for (let i = 0; i < 4; i++) {
-    instanced(GEO.box, lambert(facadeColors[i], 0x000000, 0), facades[i]);
-    instanced(GEO.box, lambert(neonColors[i], neonColors[i], 0.85), windows[i]);
+    const facade = instanced(GEO.box, lambert(facadeColors[i], 0x000000, 0), facades[i]);
+    const win = instanced(GEO.box, lambert(neonColors[i], neonColors[i], 0.85), windows[i]);
+    if (facade) buildCity.boxArt.push(facade);
+    if (win) buildCity.boxArt.push(win);
   }
   bootLog('buildings ' + buildingCount);
 
-  const wallMat = lambert(0x140816, 0x000000, 0);
+  const lotGeo = new THREE.PlaneGeometry(1, 1);
+  lotGeo.rotateX(-Math.PI / 2);
+  const lotItems = [];
+  for (let ix = 0; ix < ROADS.length - 1; ix++) {
+    for (let iz = 0; iz < ROADS.length - 1; iz++) {
+      const x0 = ROADS[ix] + ROAD_HALF;
+      const x1 = ROADS[ix + 1] - ROAD_HALF;
+      const z0 = ROADS[iz] + ROAD_HALF;
+      const z1 = ROADS[iz + 1] - ROAD_HALF;
+      lotItems.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, sx: x1 - x0, sz: z1 - z0 });
+    }
+  }
+  const lotMesh = new THREE.InstancedMesh(lotGeo, new THREE.MeshLambertMaterial({ color: 0x4e4968 }), lotItems.length);
+  lotMesh.frustumCulled = false;
+  const lotDummy = new THREE.Object3D();
+  for (let i = 0; i < lotItems.length; i++) {
+    const it = lotItems[i];
+    lotDummy.position.set(it.x, 0.02, it.z);
+    lotDummy.scale.set(it.sx, 1, it.sz);
+    lotDummy.updateMatrix();
+    lotMesh.setMatrixAt(i, lotDummy.matrix);
+  }
+  lotMesh.instanceMatrix.needsUpdate = true;
+  scene.add(lotMesh);
+
+  const wallMat = lambert(0x6a3868, 0x000000, 0);
   const lim = 208;
   const walls = [
     { x: 0, z: -lim, sx: 420, sz: 3 },
@@ -642,10 +736,6 @@ function buildCity() {
     solids.push({ minX: w.x - w.sx / 2, maxX: w.x + w.sx / 2, minZ: w.z - w.sz / 2, maxZ: w.z + w.sz / 2, h: 8 });
   }
 
-  const pad = new THREE.Mesh(new THREE.TorusGeometry(12, 0.22, 8, 40), new THREE.MeshBasicMaterial({ color: 0x39ffb6 }));
-  pad.rotation.x = Math.PI / 2;
-  pad.position.y = 0.2;
-  scene.add(pad);
   const garage = new THREE.Mesh(GEO.box, lambert(0x10241c, 0x39ffb6, 0.25));
   garage.scale.set(16, 7, 11);
   garage.position.set(26, 3.5, -22);
@@ -662,15 +752,11 @@ function buildCity() {
   for (const m of MISSIONS) {
     m.cool = 0;
     m.lot = lotOf(m);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.14, 6, 28), new THREE.MeshBasicMaterial({ color: 0xff3ec8 }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.14, 6, 28), new THREE.MeshBasicMaterial({ color: 0x3df0ff }));
     ring.rotation.x = Math.PI / 2;
     ring.position.set(m.x, 0.22, m.z);
     scene.add(ring);
-    const pillar = new THREE.Mesh(GEO.box, lambert(0xff3ec8, 0xff3ec8, 0.9));
-    pillar.scale.set(0.35, 7, 0.35);
-    pillar.position.set(m.lot.x, 3.5, m.lot.z);
-    scene.add(pillar);
-    const bld = new THREE.Mesh(GEO.box, lambert(0x1b1230, 0xff3ec8, 0.15));
+    const bld = new THREE.Mesh(GEO.box, lambert(0x1a1030, 0x14f1ff, 0.05));
     const bh = 8 + (m.stars * 1.4);
     bld.scale.set(12, bh, 10);
     bld.position.set(m.lot.x, bh / 2, m.lot.z);
@@ -679,11 +765,11 @@ function buildCity() {
       minX: m.lot.x - 6, maxX: m.lot.x + 6, minZ: m.lot.z - 5, maxZ: m.lot.z + 5, h: bh,
     };
     solids.push(landmarkSolid);
-    const tag = labelMesh(m.name.split(' ').slice(0, 2).join(' '), '#ff3ec8');
+    const tag = labelMesh(m.name.split(' ').slice(0, 2).join(' '), '#3df0ff');
     tag.position.set(m.lot.x, bh + 1.2, m.lot.z);
     scene.add(tag);
     m.landmark = bld;
-    m.pillar = pillar;
+    m.pillar = null;
     m.solid = landmarkSolid;
     m.tag = tag;
     beacons.push({ mission: m, ring });
@@ -880,7 +966,7 @@ function resolvePlayer(air) {
     player.z = clamp(player.z, -206, 206);
     const f = forwardXZ(player.yaw);
     const hx = player.length * 0.3;
-    const r = Math.max(0.7, player.width * 0.42);
+    const r = onFoot ? 0.36 : Math.max(0.7, player.width * 0.42);
     const centers = [
       [player.x, player.z, r],
       [player.x + f.x * hx, player.z + f.z * hx, r * 0.88],
@@ -1016,7 +1102,7 @@ const NPC_DEFS = [
   {
     name: 'VEX', color: 0x39ffb6, x: 14, z: 12, roam: null,
     tree: {
-      start: { text: 'Bank the trunk on the green pad once the tail is gone. Cops on the door and the shutter stays down.', choices: [
+      start: { text: 'Drive the car inside the garage. The door drops, the stars clear, and the trunk banks.', choices: [
         { t: 'Where is the real money?', n: 'money' },
         { t: 'How do the stars work?', n: 'heat' },
         { t: 'I am rolling.', n: null },
@@ -1094,7 +1180,29 @@ function nearestCopDist() {
   }
   return best;
 }
-function inSafehouse() { return hypot(player.x, player.z) < 15; }
+function pointInBox(x, z, b) {
+  return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+}
+function carCorners() {
+  const f = forwardXZ(player.yaw);
+  const r = rightXZ(player.yaw);
+  const hx = player.length * 0.46;
+  const hz = player.width * 0.46;
+  return [
+    [player.x + f.x * hx + r.x * hz, player.z + f.z * hx + r.z * hz],
+    [player.x + f.x * hx - r.x * hz, player.z + f.z * hx - r.z * hz],
+    [player.x - f.x * hx + r.x * hz, player.z - f.z * hx + r.z * hz],
+    [player.x - f.x * hx - r.x * hz, player.z - f.z * hx - r.z * hz],
+  ];
+}
+function inSafehouse() {
+  const box = buildCity.garageInside;
+  if (!box || onFoot) return false;
+  if (!pointInBox(player.x, player.z, box)) return false;
+  let inside = 0;
+  for (const [x, z] of carCorners()) if (pointInBox(x, z, box)) inside++;
+  return inside >= 3;
+}
 
 let dlg = null;
 function openDialogue(npc) {
@@ -1197,6 +1305,15 @@ function bust() {
   player.vx = 0;
   player.vz = 0;
   player.jumpT = -1;
+  if (onFoot) {
+    onFoot = false;
+    parked.active = false;
+    if (player.foot) player.foot.visible = false;
+    player.length = carLength;
+    player.width = carWidth;
+    player.height = carHeight;
+    syncFootUi();
+  }
   cleanupMission();
   clearHazards();
   for (const c of cops) retireCop(c);
@@ -1232,7 +1349,7 @@ function completeMission() {
   chime();
   burst(player.x, 1, player.z, 12);
   cleanupMission();
-  setObj('Lose the cops and bank it on the green pad.');
+  setObj('Lose the cops and drive inside the garage.');
   syncHeat();
   saveGame();
 }
@@ -1283,16 +1400,28 @@ function startMission(def) {
   if (mission) return;
   mission = { def, t: 0, items: [], phase: 0, cp: 0, lasers: [], crates: [] };
   if (def.type === 'vault') {
-    const dx = def.x - def.lot.x;
-    const dz = def.z - def.lot.z;
-    const len = Math.hypot(dx, dz) || 1;
-    const x = def.lot.x + (dx / len) * 8;
-    const z = def.lot.z + (dz / len) * 8;
-    const door = addSolidMesh(x, 1.4, z, 3.4, 2.8, 0.7, lambert(0xffc14d, 0xffc14d, 0.4), 3.2);
-    door.hp = 150;
-    door.mesh.rotation.y = yawToFace(-dx, -dz);
-    mission.door = door;
-    setObj('Ram the vault door.');
+    if (buildCity.vaultDoor) {
+      const door = buildCity.vaultDoor;
+      door.hp = 140;
+      door.opened = false;
+      door.bagsSpawned = false;
+      door.mesh.visible = true;
+      door.solid.dead = false;
+      if (!solids.includes(door.solid)) solids.push(door.solid);
+      mission.door = door;
+      for (const laser of buildCity.vaultLasers || []) laser.mesh.visible = true;
+    } else {
+      const dx = def.x - def.lot.x;
+      const dz = def.z - def.lot.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const x = def.lot.x + (dx / len) * 8;
+      const z = def.lot.z + (dz / len) * 8;
+      const door = addSolidMesh(x, 1.4, z, 3.4, 2.8, 0.7, lambert(0xffc14d, 0xffc14d, 0.4), 3.2);
+      door.hp = 150;
+      door.mesh.rotation.y = yawToFace(-dx, -dz);
+      mission.door = door;
+    }
+    setObj('On foot: shoot the vault or hack it. E hacks up close.');
   } else if (def.type === 'convoy') {
     const mesh = templates.van.clone(true);
     mesh.position.set(def.x, 0, def.z);
@@ -1348,7 +1477,7 @@ function startMission(def) {
     setObj('Pick up the contraband.');
   } else if (def.type === 'turf') {
     mission.crates = def.points.map((p) => {
-      const crate = addSolidMesh(p.x + 8, 0.7, p.z + 8, 1.8, 1.4, 1.8, lambert(0xff3ec8, 0xff3ec8, 0.5), 1.6);
+      const crate = addSolidMesh(p.x + 8, 0.7, p.z + 8, 1.8, 1.4, 1.8, lambert(0xff8a1e, 0xff8a1e, 0.35), 1.6);
       crate.hp = 55;
       return crate;
     });
@@ -1362,18 +1491,21 @@ function updateMission(dt) {
   const sp = hypot(player.vx, player.vz);
   if (def.type === 'vault' && mission.door && mission.door.hp > 0) {
     const d = hypot(player.x - mission.door.x, player.z - mission.door.z);
-    if (d < 3.2 && sp > 8 && player.y < 1.3) {
+    if (!onFoot && d < 3.2 && sp > 8 && player.y < 1.3) {
       mission.door.hp -= sp * dt * 26 * (nitroOn ? 1.5 : 1);
-      if (mission.door.hp <= 0) {
-        mission.door.mesh.visible = false;
-        mission.door.solid.dead = true;
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2;
-          spawnPickup(mission.door.x + Math.cos(a) * 3.5, mission.door.z + Math.sin(a) * 3.5, 'gem');
+      if (mission.door.hp <= 0) breachVault();
+    }
+    for (const laser of buildCity.vaultLasers || []) {
+      if (!laser.mesh.visible) continue;
+      const along = (player.x - laser.x) * laser.nx + (player.z - laser.z) * laser.nz;
+      const side = Math.abs((player.x - laser.x) * laser.nz - (player.z - laser.z) * laser.nx);
+      if (Math.abs(along) < laser.half && side < 0.45 && player.y < 1.7 && onFoot) {
+        if (crashCd <= 0) {
+          crashCd = 0.45;
+          hurt(8);
+          flashA = 0.28;
+          blip(180, 0.1, 'sawtooth', 0.07);
         }
-        setObj('Grab the cash bags.');
-        burst(mission.door.x, 1, mission.door.z, 16);
-        noise(0.3, 0.45);
       }
     }
   }
@@ -1610,7 +1742,8 @@ function updateCops(dt) {
       let tz = dz / dist;
       const f = forwardXZ(c.yaw);
       const r = rightXZ(c.yaw);
-      if (blocked(c.x + f.x * 8, c.z + f.z * 8, c.radius * 0.9)) {
+      const charging = stars > 0 && dist < 30;
+      if (!charging && blocked(c.x + f.x * 8, c.z + f.z * 8, c.radius * 0.9)) {
         const leftBlocked = blocked(c.x - r.x * 5, c.z - r.z * 5, c.radius);
         const rightBlocked = blocked(c.x + r.x * 5, c.z + r.z * 5, c.radius);
         if (rightBlocked && !leftBlocked) { tx = -r.x; tz = -r.z; }
@@ -1623,9 +1756,16 @@ function updateCops(dt) {
       const turn = c.kind === 'swat' ? 1.8 : 2.6;
       c.yaw += clamp(diff, -turn * dt, turn * dt);
       const ff = forwardXZ(c.yaw);
-      const maxS = (26 + stars * 3) * (c.kind === 'swat' ? 0.8 : 1);
-      c.vx += ff.x * 42 * dt;
-      c.vz += ff.z * 42 * dt;
+      let maxS = (26 + stars * 3) * (c.kind === 'swat' ? 0.8 : 1);
+      let accel = 42;
+      if (stars > 0 && dist < 32) {
+        accel = 78;
+        maxS = Math.max(maxS, 36 + stars * 2);
+        c.vx += (dx / dist) * 36 * dt;
+        c.vz += (dz / dist) * 36 * dt;
+      }
+      c.vx += ff.x * accel * dt;
+      c.vz += ff.z * accel * dt;
       const sp = hypot(c.vx, c.vz) || 1;
       if (sp > maxS) { c.vx *= maxS / sp; c.vz *= maxS / sp; }
     }
@@ -1650,13 +1790,14 @@ function updateCops(dt) {
       c.x -= nx * pen * 0.45;
       c.z -= nz * pen * 0.45;
       const impact = hypot(player.vx - c.vx, player.vz - c.vz);
-      if (impact > 6 && crashCd <= 0) {
+      if (impact > 4.5 && crashCd <= 0 && !onFoot) {
         const ram = (nitroOn ? 2.1 : 1) * (save.vehicle === 'van' ? 1.55 : 1);
         damageCop(c, impact * 1.3 * ram);
-        hurt(impact * 0.55 * (nitroOn ? 0.45 : 1) * (save.vehicle === 'van' ? 0.62 : 1));
-        shake = Math.min(1, impact / 24);
-        noise(0.18, 0.3);
-        crashCd = 0.35;
+        hurt(impact * 0.95 * (nitroOn ? 0.45 : 1) * (save.vehicle === 'van' ? 0.62 : 1));
+        shake = Math.min(1.25, impact / 14);
+        burst((player.x + c.x) * 0.5, 0.7, (player.z + c.z) * 0.5, 14);
+        noise(0.12, 0.62);
+        crashCd = 0.28;
       }
     }
     c.mesh.position.set(c.x, 0, c.z);
@@ -1812,6 +1953,8 @@ function shoot(target) {
   if (!shot) return;
   shot.alive = true;
   shot.life = 1.1;
+  shot.grenade = false;
+  shot.mesh.scale.setScalar(1);
   shot.dmg = stats().damage * (power.dmg > 0 ? 2 : 1) * (nitroOn ? 1.15 : 1);
   shot.x = player.x;
   shot.y = player.y + player.height * 0.72;
@@ -1850,11 +1993,24 @@ function updateShots(dt) {
     }
     if (hit) {
       damageCop(hit, s.dmg);
+      burst(s.x, s.y, s.z, s.grenade ? 12 : 5);
+      if (s.grenade) explodeGrenade(s);
       s.alive = false;
       s.mesh.visible = false;
       continue;
     }
+    if (mission && mission.door && mission.door.hp > 0 && hypot(mission.door.x - s.x, mission.door.z - s.z) < 1.7 && s.y < 2.4) {
+      mission.door.hp -= s.dmg * (s.grenade ? 4 : 1);
+      burst(s.x, s.y, s.z, 6);
+      if (s.grenade) explodeGrenade(s);
+      s.alive = false;
+      s.mesh.visible = false;
+      if (mission.door.hp <= 0) breachVault();
+      continue;
+    }
     if (s.life <= 0 || blocked(s.x, s.z, 0.2)) {
+      if (s.grenade) explodeGrenade(s);
+      else if (s.life > 0) burst(s.x, s.y, s.z, 4);
       s.alive = false;
       s.mesh.visible = false;
     }
@@ -1862,7 +2018,187 @@ function updateShots(dt) {
 }
 
 let markT = 0;
+function syncFootUi() {
+  const bar = $('hotbar');
+  if (bar) {
+    bar.hidden = !onFoot;
+    for (const btn of bar.querySelectorAll('button')) btn.classList.toggle('on', Number(btn.dataset.w) === weapon);
+  }
+  const exitBtn = $('exit-btn');
+  if (exitBtn) exitBtn.textContent = onFoot ? 'ENTER CAR' : 'EXIT CAR';
+}
+function toggleFoot() {
+  if (!player.mesh || mode !== 'play') return;
+  if (!onFoot) {
+    parked.x = player.x;
+    parked.z = player.z;
+    parked.yaw = player.yaw;
+    parked.active = true;
+    const side = rightXZ(player.yaw);
+    player.x += side.x * (player.width * 0.65 + 0.7);
+    player.z += side.z * (player.width * 0.65 + 0.7);
+    player.vx = 0;
+    player.vz = 0;
+    player.y = 0;
+    player.jumpT = -1;
+    carLength = player.length;
+    carWidth = player.width;
+    carHeight = player.height;
+    player.length = 0.7;
+    player.width = 0.7;
+    player.height = 1.7;
+    onFoot = true;
+    if (player.foot) player.foot.visible = true;
+    toast('On foot.');
+  } else if (parked.active && hypot(player.x - parked.x, player.z - parked.z) < 6.5) {
+    player.x = parked.x;
+    player.z = parked.z;
+    player.yaw = parked.yaw;
+    player.vx = 0;
+    player.vz = 0;
+    player.y = 0;
+    player.length = carLength;
+    player.width = carWidth;
+    player.height = carHeight;
+    onFoot = false;
+    parked.active = false;
+    if (player.foot) player.foot.visible = false;
+    toast('Back in the seat.');
+  } else {
+    toast('Get closer to the car.');
+  }
+  syncFootUi();
+}
+function fireFoot() {
+  const shot = shots.find((s) => !s.alive);
+  if (!shot) return;
+  const f = forwardXZ(player.yaw);
+  const side = rightXZ(player.yaw);
+  shot.alive = true;
+  shot.grenade = weapon === 3;
+  shot.life = shot.grenade ? 1.5 : 0.75;
+  shot.dmg = stats().damage * (power.dmg > 0 ? 2 : 1) * (weapon === 2 ? 0.42 : weapon === 3 ? 2.4 : 1);
+  shot.x = player.x + f.x * 0.65 + side.x * 0.22;
+  shot.y = 1.2;
+  shot.z = player.z + f.z * 0.65 + side.z * 0.22;
+  const speed = weapon === 3 ? 16 : weapon === 2 ? 58 : 48;
+  shot.vx = f.x * speed;
+  shot.vz = f.z * speed;
+  shot.mesh.visible = true;
+  shot.mesh.material.color.set(shot.grenade ? 0x7cf6ff : 0xffe27a);
+  shot.mesh.scale.setScalar(shot.grenade ? 1.8 : 1);
+  fireCd = weapon === 2 ? 0.08 : weapon === 3 ? 0.9 : 0.26;
+  blip(weapon === 2 ? 1460 : weapon === 3 ? 210 : 860, 0.045, 'square', 0.055);
+}
+function explodeGrenade(s) {
+  burst(s.x, 0.8, s.z, 16);
+  noise(0.2, 0.4);
+  blip(90, 0.16, 'sawtooth', 0.08);
+  for (const c of cops) {
+    if (!c.alive) continue;
+    if (hypot(c.x - s.x, c.z - s.z) < 8) {
+      c.disableT = Math.max(c.disableT, 2.4);
+      damageCop(c, 18);
+    }
+  }
+  if (mission && mission.door && mission.door.hp > 0 && hypot(mission.door.x - s.x, mission.door.z - s.z) < 7) {
+    mission.door.hp = 0;
+    breachVault();
+  }
+}
+function breachVault() {
+  const door = mission && mission.door;
+  if (!door || door.opened) return;
+  door.hp = 0;
+  door.opened = true;
+  if (door.mesh) door.mesh.visible = false;
+  if (door.solid) door.solid.dead = true;
+  for (const laser of buildCity.vaultLasers || []) laser.mesh.visible = false;
+  if (!door.bagsSpawned) {
+    door.bagsSpawned = true;
+    const spots = door.bagSpots || [];
+    if (spots.length) {
+      for (const p of spots) spawnPickup(p.x, p.z, 'gem');
+    } else {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        spawnPickup(door.x + Math.cos(a) * 2.2, door.z + Math.sin(a) * 2.2, 'gem');
+      }
+    }
+  }
+  setObj('Grab the cash bags, then get back to the car.');
+  burst(door.x, 1.2, door.z, 16);
+  noise(0.3, 0.45);
+}
+function updateOnFoot(dt) {
+  const steer = steerInput();
+  const gas = gasOn();
+  const brake = brakeOn();
+  player.yaw += steer * 2.5 * dt;
+  const f = forwardXZ(player.yaw);
+  let sp = 0;
+  if (gas) sp = nitroHeld() ? 11.2 : 6.1;
+  else if (brake) sp = -4.4;
+  player.vx = f.x * sp;
+  player.vz = f.z * sp;
+  player.x += player.vx * dt;
+  player.z += player.vz * dt;
+  player.y = 0;
+  resolvePlayer(false);
+  footBob += Math.abs(sp) > 0.4 ? dt * 11 : 0;
+  if (player.foot) {
+    player.foot.visible = true;
+    player.foot.position.set(player.x, Math.abs(Math.sin(footBob)) * 0.07, player.z);
+    player.foot.rotation.y = player.yaw;
+  }
+  if (player.mesh && parked.active) {
+    player.mesh.position.set(parked.x, 0, parked.z);
+    player.mesh.rotation.y = parked.yaw;
+  }
+  if (shadow) {
+    shadow.position.set(player.x, 0.04, player.z);
+    shadow.scale.setScalar(0.55);
+  }
+  if (glow) glow.visible = false;
+  if (passenger) passenger.visible = false;
+  if (fireHeld() && fireCd <= 0) fireFoot();
+}
+function updateSmoke(dt) {
+  const low = armor < stats().armorMax * 0.34 && started && mode === 'play';
+  smokeT -= dt;
+  if (low && smokeT <= 0) {
+    smokeT = 0.11;
+    let puff = smokes.find((p) => p.life <= 0);
+    if (!puff) {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 5), new THREE.MeshBasicMaterial({ color: 0x6a7384, transparent: true, depthWrite: false }));
+      scene.add(mesh);
+      puff = { mesh, life: 0, x: 0, y: 0, z: 0, vx: 0, vz: 0 };
+      smokes.push(puff);
+    }
+    const f = forwardXZ(onFoot ? player.yaw : (parked.active ? parked.yaw : player.yaw));
+    const ox = onFoot ? player.x : (parked.active ? parked.x : player.x);
+    const oz = onFoot ? player.z : (parked.active ? parked.z : player.z);
+    puff.life = 0.8;
+    puff.x = ox - f.x * 1.4;
+    puff.y = 0.45;
+    puff.z = oz - f.z * 1.4;
+    puff.vx = -f.x * 0.6 + (Math.random() - 0.5);
+    puff.vz = -f.z * 0.6 + (Math.random() - 0.5);
+  }
+  for (const p of smokes) {
+    if (p.life <= 0) { p.mesh.visible = false; continue; }
+    p.life -= dt;
+    p.x += p.vx * dt;
+    p.z += p.vz * dt;
+    p.y += dt * 0.8;
+    p.mesh.visible = true;
+    p.mesh.position.set(p.x, p.y, p.z);
+    p.mesh.scale.setScalar(1 + (0.8 - p.life) * 2.2);
+    p.mesh.material.opacity = Math.max(0, p.life);
+  }
+}
 function updatePlayer(dt, edge) {
+  if (edge.exit) toggleFoot();
   crashCd = Math.max(0, crashCd - dt);
   oilCd = Math.max(0, oilCd - dt);
   empCd = Math.max(0, empCd - dt);
@@ -1870,6 +2206,11 @@ function updatePlayer(dt, edge) {
   bribeCd = Math.max(0, bribeCd - dt);
   fireCd = Math.max(0, fireCd - dt);
   const st = stats();
+  if (onFoot) {
+    if (edge.repair) useRepair();
+    updateOnFoot(dt);
+    return;
+  }
   useGadget(edge);
   const gas = gasOn();
   const brake = brakeOn();
@@ -1956,8 +2297,12 @@ function updatePlayer(dt, edge) {
 
 function updateCamera(dt) {
   const f = forwardXZ(player.yaw);
-  const dist = 11.2 + (save.vehicle === 'van' ? 1.4 : 0);
-  const height = 5.4 + player.y * 0.25;
+  let dist = onFoot ? 5.6 : 11.2 + (save.vehicle === 'van' ? 1.4 : 0);
+  if (onFoot) {
+    const vault = MISSIONS.find((m) => m.id === 'vault');
+    if (vault && hypot(player.x - vault.lot.x, player.z - vault.lot.z) < 14) dist = 2.15;
+  }
+  const height = (onFoot ? 2.5 : 5.4) + player.y * 0.25;
   const tx = player.x - f.x * dist;
   const ty = player.y + height;
   const tz = player.z - f.z * dist;
@@ -1967,7 +2312,8 @@ function updateCamera(dt) {
   cam.z += (tz - cam.z) * k;
   shake = Math.max(0, shake - dt * 1.7);
   camera.position.set(cam.x + (Math.random() - 0.5) * shake * 0.55, cam.y + (Math.random() - 0.5) * shake * 0.35, cam.z);
-  camera.lookAt(player.x + f.x * 4.5, player.y + 1.1, player.z + f.z * 4.5);
+  const look = onFoot ? 2.1 : 4.5;
+  camera.lookAt(player.x + f.x * look, player.y + (onFoot ? 1.25 : 1.1), player.z + f.z * look);
   const fov = (nitroOn ? 70 : 62) + (innerHeight > innerWidth ? 8 : 0);
   if (Math.abs(camera.fov - fov) > 0.5) {
     camera.fov = fov;
@@ -1988,26 +2334,40 @@ function updateAudio() {
   audio.sg2.gain.value = siren ? 0.03 * (1 - w) : 0;
 }
 
+function setGarageDoor(shut) {
+  const door = buildCity.garageDoor;
+  if (!door) return;
+  const target = shut ? door.userData.shutY : door.userData.openY;
+  door.position.y += (target - door.position.y) * 0.28;
+  const span = door.userData.openY - door.userData.shutY;
+  const closed = span > 0 ? (door.userData.openY - door.position.y) / span : 0;
+  door.visible = closed > 0.04;
+}
 function tryBank() {
-  const near = nearestCopDist();
-  if (!inSafehouse()) { bankLatch = false; return; }
-  if (near > 20 && stars > 0 && !escort) {
+  if (!inSafehouse()) {
+    bankLatch = false;
+    setGarageDoor(false);
+    return;
+  }
+  setGarageDoor(true);
+  if (stars > 0 && !escort) {
     stars = 0;
     heatTimer = 0;
     clearHazards();
     syncHeat();
-    toast('Shutters down. Heat is gone.');
+    toast('Door down. Heat is gone.');
   }
-  if (carried > 0 && stars === 0 && near > 18 && hypot(player.vx, player.vz) < 14) {
-    if (!bankLatch) {
+  if (!bankLatch && hypot(player.vx, player.vz) < 12) {
+    bankLatch = true;
+    if (carried > 0) {
       cash += carried;
       toast('Banked $' + carried + '.');
       chime();
       carried = 0;
       save.cash = cash;
       saveGame();
-      bankLatch = true;
     }
+    openShop();
   }
 }
 function updateHeat(dt) {
@@ -2038,6 +2398,12 @@ function promptText() {
 function doInteract() {
   const npc = nearestNPC();
   if (npc) { openDialogue(npc); return; }
+  if (mission && mission.def && mission.def.type === 'vault' && mission.door && mission.door.hp > 0 && onFoot) {
+    if (hypot(player.x - mission.door.x, player.z - mission.door.z) < 2.6) {
+      breachVault();
+      return;
+    }
+  }
   if (!mission && stars === 0) {
     for (const m of MISSIONS) {
       if (hypot(player.x - m.x, player.z - m.z) < 11) { startMission(m); return; }
@@ -2118,7 +2484,7 @@ function updateArrow() {
     else if (def.type === 'race') { const p = def.points[mission.cp]; if (p) { tx = p.x; tz = p.z; } }
     else if (def.type === 'museum' || def.type === 'diamond') { tx = def.lot.x; tz = def.lot.z; }
     else { tx = def.x; tz = def.z; }
-  } else if (carried > 0 || stars > 0) { tx = 0; tz = 0; }
+  } else if (carried > 0 || stars > 0) { tx = 26; tz = -22; }
   const wrap = $('arrow-wrap');
   if (tx == null) { wrap.hidden = true; return; }
   wrap.hidden = false;
@@ -2133,7 +2499,7 @@ function updateArrow() {
 
 function updateHUD() {
   $('cash').textContent = '$' + cash;
-  $('carried').textContent = 'Trunk $' + carried;
+  $('carried').textContent = (onFoot ? 'Bag $' : 'Trunk $') + carried;
   let starTxt = '';
   for (let i = 0; i < 5; i++) starTxt += i < stars ? '★' : '☆';
   const starEl = $('stars');
@@ -2158,6 +2524,7 @@ function updateHUD() {
   $('prompt').hidden = !text;
   $('prompt').textContent = text;
   $('interact-btn').hidden = !text;
+  if (text) $('interact-btn').textContent = text.indexOf('Talk') >= 0 ? 'TALK' : text.indexOf('garage') >= 0 ? 'GARAGE' : 'ROB';
   flashA = Math.max(0, flashA - 0.016);
   $('flash').style.opacity = String(flashA);
 }
@@ -2270,7 +2637,10 @@ function equipPaint(id, cost) {
   renderShop();
 }
 function openShop() {
-  if (stars > 0 || nearestCopDist() < 18) { toast('Too hot to open the garage.'); return; }
+  if (!inSafehouse() && (stars > 0 || nearestCopDist() < 18)) {
+    toast('Too hot to open the garage.');
+    return;
+  }
   mode = 'shop';
   $('shop').hidden = false;
   renderShop();
@@ -2356,7 +2726,7 @@ function updateBillboards() {
 function updateBeacons() {
   for (const b of beacons) {
     const hot = mission && mission.def === b.mission;
-    b.ring.material.color.set(b.mission.cool > 0 ? 0x334455 : hot ? 0x39ffb6 : 0xff3ec8);
+    b.ring.material.color.set(b.mission.cool > 0 ? 0x334455 : hot ? 0x39ffb6 : 0xffc14d);
     b.ring.position.y = 0.22 + Math.sin(gameT * 2 + b.mission.x) * 0.05;
     if (b.mission.cool > 0) b.mission.cool = Math.max(0, b.mission.cool - 0.016);
   }
@@ -2464,19 +2834,291 @@ function solidFromMesh(mesh, inset, openFront, faceYaw) {
   }
   return solid;
 }
+function worldFromLocal(ox, oz, yaw, lx, lz) {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return { x: ox + lx * c + lz * s, z: oz - lx * s + lz * c };
+}
+function bakeParts(root) {
+  root.updateMatrixWorld(true);
+  const parts = [];
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    const geo = o.geometry.clone();
+    geo.applyMatrix4(o.matrixWorld);
+    parts.push({ geo, mat: Array.isArray(o.material) ? o.material[0] : o.material });
+  });
+  return parts;
+}
+function addInstances(parts, items) {
+  if (!parts.length || !items.length) return;
+  const dummy = new THREE.Object3D();
+  for (const part of parts) {
+    const mesh = new THREE.InstancedMesh(part.geo, part.mat, items.length);
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      dummy.position.set(it.x, it.y || 0, it.z);
+      dummy.rotation.set(0, it.ry || 0, 0);
+      dummy.scale.set(it.sx == null ? 1 : it.sx, it.sy == null ? 1 : it.sy, it.sz == null ? 1 : it.sz);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    scene.add(mesh);
+  }
+}
+function prepareFlat(gltfScene, targetX, targetZ, targetY) {
+  const spin = new THREE.Group();
+  spin.add(gltfScene);
+  const tries = [[0, 0, 0], [Math.PI / 2, 0, 0], [-Math.PI / 2, 0, 0], [0, 0, Math.PI / 2], [0, 0, -Math.PI / 2]];
+  let best = tries[0];
+  let bestH = 1e9;
+  for (const rot of tries) {
+    spin.rotation.set(rot[0], rot[1], rot[2]);
+    spin.updateMatrixWorld(true);
+    const s = new THREE.Box3().setFromObject(spin).getSize(new THREE.Vector3());
+    if (s.y < bestH) { bestH = s.y; best = rot; }
+  }
+  spin.rotation.set(best[0], best[1], best[2]);
+  spin.updateMatrixWorld(true);
+  let size = new THREE.Box3().setFromObject(spin).getSize(new THREE.Vector3());
+  if (size.x > size.z) {
+    spin.rotation.y += Math.PI / 2;
+    spin.updateMatrixWorld(true);
+    size = new THREE.Box3().setFromObject(spin).getSize(new THREE.Vector3());
+  }
+  const box = new THREE.Box3().setFromObject(spin);
+  const center = box.getCenter(new THREE.Vector3());
+  spin.position.set(-center.x, -box.min.y, -center.z);
+  const root = new THREE.Group();
+  root.scale.set(targetX / Math.max(size.x, 0.001), targetY / Math.max(size.y, 0.001), targetZ / Math.max(size.z, 0.001));
+  root.add(spin);
+  root.updateMatrixWorld(true);
+  root.userData.sx = targetX;
+  root.userData.sy = targetY;
+  root.userData.sz = targetZ;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    o.castShadow = false;
+    o.receiveShadow = false;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of list) {
+      if ('metalness' in m && m.metalness > 0.55) m.metalness = 0.22;
+      if ('roughness' in m && m.roughness < 0.35) m.roughness = 0.5;
+    }
+  });
+  return root;
+}
+function mountCityArt() {
+  if (templates.roadStraight) {
+    for (const strip of buildCity.roadStrips || []) strip.visible = false;
+    const straight = prepareFlat(templates.roadStraight, 21, 20, 0.16);
+    const cross = templates.roadCross ? prepareFlat(templates.roadCross, 22, 22, 0.14) : null;
+    const runs = [];
+    const crossings = [];
+    for (let i = 0; i < ROADS.length; i++) {
+      for (let j = 0; j < ROADS.length; j++) {
+        if (cross) crossings.push({ x: ROADS[i], y: 0, z: ROADS[j], ry: (i + j) % 2 ? Math.PI / 2 : 0 });
+      }
+      for (let j = 0; j < ROADS.length - 1; j++) {
+        const mid = (ROADS[j] + ROADS[j + 1]) / 2;
+        runs.push({ x: ROADS[i], y: 0.03, z: mid, ry: 0 });
+        runs.push({ x: mid, y: 0.03, z: ROADS[i], ry: Math.PI / 2 });
+      }
+    }
+    addInstances(bakeParts(straight), runs);
+    if (cross) addInstances(bakeParts(cross), crossings);
+    bootLog('roads ' + runs.length + '+' + crossings.length);
+  }
+  const groups = [
+    { tpl: templates.towerA, items: [] },
+    { tpl: templates.towerB, items: [] },
+    { tpl: templates.shop, items: [] },
+  ].filter((g) => g.tpl);
+  if (groups.length && buildCity.blocks) {
+    for (const mesh of buildCity.boxArt || []) scene.remove(mesh);
+    buildCity.boxArt = [];
+    for (const b of buildCity.blocks) {
+      const tall = b.bh > 18;
+      let group = groups[groups.length - 1];
+      if (tall && templates.towerA) group = groups.find((g) => g.tpl === templates.towerA);
+      if (tall && templates.towerB && ((b.x + b.z) < 0)) group = groups.find((g) => g.tpl === templates.towerB) || group;
+      if (!tall && templates.shop) group = groups.find((g) => g.tpl === templates.shop);
+      const fit = group.tpl.userData;
+      group.items.push({
+        x: b.x, y: 0, z: b.z, ry: b.ry,
+        sx: b.bw / Math.max(fit.sx, 0.001),
+        sy: Math.max(0.45, b.bh / Math.max(fit.sy, 0.001)),
+        sz: b.bd / Math.max(fit.sz, 0.001),
+      });
+    }
+    for (const group of groups) addInstances(bakeParts(group.tpl), group.items);
+    bootLog('instanced blocks ' + buildCity.blocks.length);
+  }
+  for (const m of MISSIONS) {
+    if (m.id === 'vault' || m.id === 'casino' || m.id === 'museum') continue;
+    const tpl = (m.stars >= 3 && templates.towerB) ? templates.towerB : (templates.shop || templates.towerA);
+    if (!tpl || !m.landmark) continue;
+    m.landmark.visible = false;
+    const yaw = yawToFace(m.x - m.lot.x, m.z - m.lot.z);
+    placeStatic(tpl, m.lot.x, m.lot.z, yaw);
+    m.tag.position.y = tpl.userData.sy + 1.1;
+  }
+  if (templates.props) {
+    const pack = prepareStatic(templates.props, { height: 3.1, yaw: 0 });
+    const spots = [];
+    for (let i = 0; i < ROADS.length - 1; i++) {
+      for (let j = 0; j < ROADS.length - 1; j++) {
+        if ((i + j) % 2) continue;
+        const x = ROADS[i] + 8.4;
+        const z = ROADS[j] + 10;
+        if (cleared(x, z)) continue;
+        spots.push({ x, y: 0, z, ry: 0 });
+      }
+    }
+    addInstances(bakeParts(pack), spots);
+    bootLog('props ' + spots.length);
+  }
+}
+function orientedSolid(ox, oz, yaw, lx, lz, sx, sz, h) {
+  let minX = 1e9;
+  let maxX = -1e9;
+  let minZ = 1e9;
+  let maxZ = -1e9;
+  for (const px of [-sx / 2, sx / 2]) {
+    for (const pz of [-sz / 2, sz / 2]) {
+      const w = worldFromLocal(ox, oz, yaw, lx + px, lz + pz);
+      if (w.x < minX) minX = w.x;
+      if (w.x > maxX) maxX = w.x;
+      if (w.z < minZ) minZ = w.z;
+      if (w.z > maxZ) maxZ = w.z;
+    }
+  }
+  const solid = { minX, maxX, minZ, maxZ, h };
+  solids.push(solid);
+  return solid;
+}
+function buildBankInterior(ox, oz, yaw) {
+  const room = new THREE.Group();
+  room.position.set(ox, 0, oz);
+  room.rotation.y = yaw;
+  const basic = (color) => new THREE.MeshBasicMaterial({ color });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 6.4), basic(0x6d5c4c));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, 0.08, -2.7);
+  room.add(floor);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 6.4), basic(0x2a2040));
+  ceil.rotation.x = Math.PI / 2;
+  ceil.position.set(0, 3.25, -2.7);
+  room.add(ceil);
+  const wallMat = basic(0x3a3058);
+  const left = new THREE.Mesh(GEO.box, wallMat);
+  left.scale.set(0.28, 3.2, 6.2);
+  left.position.set(-4.5, 1.6, -2.7);
+  const right = left.clone();
+  right.position.x = 4.5;
+  const back = new THREE.Mesh(GEO.box, basic(0x4a3d58));
+  back.scale.set(9.2, 3.2, 0.28);
+  back.position.set(0, 1.6, -0.35);
+  room.add(left, right, back);
+  const counterMat = basic(0x12343c);
+  const topMat = basic(0x39e7ff);
+  for (const side of [-1, 1]) {
+    const counter = new THREE.Mesh(GEO.box, counterMat);
+    counter.scale.set(1.5, 1.05, 2.1);
+    counter.position.set(side * 3.05, 0.52, -3.5);
+    const top = new THREE.Mesh(GEO.box, topMat);
+    top.scale.set(1.55, 0.08, 2.15);
+    top.position.set(side * 3.05, 1.08, -3.5);
+    room.add(counter, top);
+  }
+  buildCity.vaultLasers = [];
+  for (let i = 0; i < 3; i++) {
+    const beam = new THREE.Mesh(GEO.box, new THREE.MeshBasicMaterial({ color: i === 1 ? 0xff3355 : 0xff8899, transparent: true, opacity: 0.92 }));
+    beam.scale.set(6.6, 0.06, 0.06);
+    beam.position.set(0, 0.7 + i * 0.55, -2.35);
+    beam.visible = false;
+    room.add(beam);
+    const w = worldFromLocal(ox, oz, yaw, 0, -2.35);
+    const axis = worldFromLocal(ox, oz, yaw, 1, 0);
+    buildCity.vaultLasers.push({ mesh: beam, x: w.x, z: w.z, nx: axis.x - ox, nz: axis.z - oz, half: 3.3 });
+  }
+  const doorMesh = new THREE.Mesh(GEO.box, basic(0xffc14d));
+  doorMesh.scale.set(3.4, 2.5, 0.22);
+  doorMesh.position.set(0, 1.28, -1.35);
+  room.add(doorMesh);
+  const frame = new THREE.Mesh(GEO.box, basic(0x8a7040));
+  frame.scale.set(4.1, 2.9, 0.12);
+  frame.position.set(0, 1.45, -1.15);
+  room.add(frame);
+  const at = worldFromLocal(ox, oz, yaw, 0, -1.35);
+  const bagSpots = [];
+  for (let i = 0; i < 5; i++) bagSpots.push(worldFromLocal(ox, oz, yaw, (i - 2) * 0.7, -0.72));
+  buildCity.vaultDoor = {
+    mesh: doorMesh,
+    solid: orientedSolid(ox, oz, yaw, 0, -1.35, 3.4, 0.4, 2.6),
+    hp: 140,
+    opened: false,
+    bagsSpawned: false,
+    bagSpots,
+    x: at.x,
+    z: at.z,
+  };
+  const strip = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 0.16), basic(0xff2bd6));
+  strip.position.set(0, 3.05, -4.2);
+  const strip2 = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 0.1), basic(0x3df0ff));
+  strip2.position.set(0, 0.12, -4.6);
+  strip2.rotation.x = -Math.PI / 2;
+  room.add(strip, strip2);
+  scene.add(room);
+}
+function armGarage(mesh, yaw) {
+  const b = new THREE.Box3().setFromObject(mesh);
+  const f = forwardXZ(yaw);
+  const cx = (b.min.x + b.max.x) / 2;
+  const cz = (b.min.z + b.max.z) / 2;
+  const hx = (b.max.x - b.min.x) / 2;
+  const hz = (b.max.z - b.min.z) / 2;
+  const reach = Math.abs(f.x) >= Math.abs(f.z) ? hx : hz;
+  const width = Math.abs(f.x) >= Math.abs(f.z) ? (b.max.z - b.min.z) : (b.max.x - b.min.x);
+  const doorH = Math.min(3.3, Math.max(2.3, b.max.y * 0.42));
+  const door = new THREE.Mesh(GEO.box, lambert(0x1a2430, 0x39ffb6, 0.22));
+  door.scale.set(width * 0.62, doorH, 0.18);
+  door.rotation.y = yaw;
+  door.userData.openY = b.max.y + doorH * 0.65;
+  door.userData.shutY = doorH * 0.5;
+  door.position.set(cx + f.x * (reach - 0.35), door.userData.openY, cz + f.z * (reach - 0.35));
+  door.visible = false;
+  scene.add(door);
+  buildCity.garageDoor = door;
+  const pad = 0.7;
+  const inside = { minX: b.min.x + pad, maxX: b.max.x - pad, minZ: b.min.z + pad, maxZ: b.max.z - pad };
+  if (Math.abs(f.x) >= Math.abs(f.z)) {
+    if (f.x > 0) inside.minX = cx + 0.15;
+    else inside.maxX = cx - 0.15;
+  } else if (f.z > 0) inside.minZ = cz + 0.15;
+  else inside.maxZ = cz - 0.15;
+  buildCity.garageInside = inside;
+  bootLog('garage inside ' + inside.minX.toFixed(1) + ',' + inside.minZ.toFixed(1));
+}
 function mountProps() {
   if (!templates) return;
+  mountCityArt();
   if (templates.bank) {
     const m = MISSIONS.find((item) => item.id === 'vault');
     if (m && m.landmark) {
       m.landmark.visible = false;
-      m.pillar.visible = false;
+      if (m.pillar) m.pillar.visible = false;
       m.solid.dead = true;
       const yaw = yawToFace(m.x - m.lot.x, m.z - m.lot.z);
       const mesh = placeStatic(templates.bank, m.lot.x, m.lot.z, yaw);
-      m.solid = solidFromMesh(mesh, 0.74, false, yaw);
+      m.solid = solidFromMesh(mesh, 0.72, true, yaw);
       solids.push(m.solid);
       m.tag.position.y = templates.bank.userData.sy + 1.1;
+      buildBankInterior(m.lot.x, m.lot.z, yaw);
       bootLog('bank ' + templates.bank.userData.sx.toFixed(1) + 'x' + templates.bank.userData.sy.toFixed(1));
     }
   }
@@ -2485,7 +3127,7 @@ function mountProps() {
       const m = MISSIONS.find((item) => item.id === id);
       if (!m || !m.landmark) continue;
       m.landmark.visible = false;
-      m.pillar.visible = false;
+      if (m.pillar) m.pillar.visible = false;
       m.solid.dead = true;
       const yaw = yawToFace(m.x - m.lot.x, m.z - m.lot.z);
       const mesh = placeStatic(templates.casino, m.lot.x, m.lot.z, yaw);
@@ -2505,16 +3147,19 @@ function mountProps() {
     const f = forwardXZ(yaw);
     const reach = templates.safe.userData.sz * 0.5 + 0.5;
     buildCity.sign.position.set(26 + f.x * reach, templates.safe.userData.sy + 0.7, -22 + f.z * reach);
+    armGarage(mesh, yaw);
     bootLog('safehouse ' + templates.safe.userData.sx.toFixed(1) + 'x' + templates.safe.userData.sz.toFixed(1));
   }
   purgeDeadSolids();
   drawSolidDebug();
   const vault = MISSIONS.find((item) => item.id === 'vault');
   if (vault && vault.solid) bootLog(circleOut(vault.x, vault.z, 2, vault.solid) ? 'bank ring FAIL' : 'bank ring clear');
-  if (templates.safe) {
+  if (templates.safe && buildCity.garageInside) {
     bootLog(circleOut(0, 0, 2, buildCity.garageSolid) ? 'pad FAIL' : 'pad clear');
-    const mouthZ = -22 + templates.safe.userData.sz * 0.32;
-    bootLog(circleOut(26, mouthZ, 1.15, buildCity.garageSolid) ? 'bay FAIL' : 'bay open');
+    const g = buildCity.garageInside;
+    const cx = (g.minX + g.maxX) / 2;
+    const cz = (g.minZ + g.maxZ) / 2;
+    bootLog(circleOut(cx, cz, 1.05, buildCity.garageSolid) ? 'bay FAIL' : 'bay open');
   }
   const museum = MISSIONS.find((item) => item.id === 'museum');
   if (museum && museum.solid && templates.casino) {
@@ -2814,6 +3459,7 @@ function frame(now) {
     return;
   }
   if (mode === 'shop' || mode === 'pause') {
+    if (mode === 'shop') setGarageDoor(true);
     updateHUD();
     renderer.render(scene, camera);
     return;
@@ -2866,10 +3512,11 @@ function frame(now) {
   updateStreet(sim);
   updateWorldLoot();
   updatePower(sim);
+  updateSmoke(sim);
   tryBank();
   updateHeat(sim);
   if (!mission && carried <= 0 && stars === 0) setObj('Drive into a glowing ring, or talk to someone with a marker.');
-  else if (!mission && (carried > 0 || stars > 0)) setObj('Get to the green safehouse. Stars drop when the sirens fall behind.');
+  else if (!mission && (carried > 0 || stars > 0)) setObj('Drive inside the garage. The door banks the loot and drops the heat.');
   updateCamera(sim);
   updateBillboards();
   updateBeacons();
@@ -2913,11 +3560,20 @@ function bootVehicles(car, police, van, extras) {
     police: prepareVehicle(police.scene, 4.85),
     van: prepareVehicle(heistVanScene(van.scene), 6.1),
   };
-  if (extras.bank) templates.bank = prepareStatic(extras.bank.scene, { footprint: 12.5, yaw: Math.PI });
-  if (extras.safe) templates.safe = prepareStatic(extras.safe.scene, { footprint: 14, yaw: Math.PI });
+  const bankSrc = extras.bankNew || extras.bank;
+  const safeSrc = extras.garage || extras.safe;
+  if (bankSrc) templates.bank = prepareStatic(bankSrc.scene, { footprint: extras.bankNew ? 15 : 12.5, yaw: Math.PI });
+  if (safeSrc) templates.safe = prepareStatic(safeSrc.scene, { footprint: extras.garage ? 15 : 14, yaw: Math.PI });
   if (extras.casino) templates.casino = prepareStatic(extras.casino.scene, { footprint: 11, yaw: Math.PI });
   if (extras.npc) templates.npc = prepareStatic(extras.npc.scene, { height: 1.85, yaw: Math.PI });
   if (extras.pallet) templates.pallet = prepareStatic(extras.pallet.scene, { height: 0.95, yaw: 0 });
+  if (extras.towerA) templates.towerA = prepareStatic(extras.towerA.scene, { footprint: 8, yaw: 0 });
+  if (extras.towerB) templates.towerB = prepareStatic(extras.towerB.scene, { footprint: 8, yaw: 0 });
+  if (extras.shop) templates.shop = prepareStatic(extras.shop.scene, { footprint: 10, yaw: Math.PI });
+  if (extras.roadS) templates.roadStraight = extras.roadS.scene;
+  if (extras.roadX) templates.roadCross = extras.roadX.scene;
+  if (extras.props) templates.props = extras.props.scene;
+  if (extras.hero) templates.hero = prepareStatic(extras.hero.scene, { height: 1.75, yaw: Math.PI });
   mountProps();
   bootLog('sizes car ' + templates.car.userData.length.toFixed(2) + 'x' + templates.car.userData.width.toFixed(2)
     + ' police ' + templates.police.userData.length.toFixed(2)
@@ -2933,6 +3589,10 @@ function bootVehicles(car, police, van, extras) {
   glow.visible = !!save.underglow;
   glow.scale.setScalar(player.width * 0.62);
   scene.add(glow);
+  if (templates.hero) player.foot = templates.hero.clone(true);
+  else player.foot = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.85, 4, 8), lambert(0x203040, 0x3df0ff, 0.25));
+  player.foot.visible = false;
+  scene.add(player.foot);
   passenger = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), lambert(0xffd2b8, 0x000000, 0));
   passenger.visible = false;
   scene.add(passenger);
@@ -2950,7 +3610,49 @@ function bootVehicles(car, police, van, extras) {
   armor = stats().armorMax;
   nitro = stats().nitroMax * 0.7;
   if (SELFTEST) {
-    window.__neon = { player, MISSIONS, npcs, startMission, cleanupMission, openDialogue, closeDialogue };
+    window.__neon = {
+      player, MISSIONS, npcs, startMission, cleanupMission, openDialogue, closeDialogue, toggleFoot,
+      state: () => {
+        const door = buildCity.vaultDoor;
+        const g = buildCity.garageDoor;
+        return {
+          onFoot, weapon, x: player.x, z: player.z, yaw: player.yaw,
+          stars, carried, cash, armor, mode, inside: inSafehouse(),
+          shop: !$('shop').hidden,
+          vault: door ? { x: door.x, z: door.z, hp: door.hp, opened: door.opened } : null,
+          doorY: g ? Math.round(g.position.y * 10) / 10 : null,
+          doorVisible: g ? g.visible : null,
+          garage: buildCity.garageInside || null,
+        };
+      },
+      snapCamera() {
+        const f = forwardXZ(player.yaw);
+        const vault = MISSIONS.find((m) => m.id === 'vault');
+        const nearVault = onFoot && vault && hypot(player.x - vault.lot.x, player.z - vault.lot.z) < 14;
+        const dist = nearVault ? 2.15 : (onFoot ? 5.6 : 11.2);
+        const height = onFoot ? 2.5 : 5.4;
+        cam.x = player.x - f.x * dist;
+        cam.y = player.y + height;
+        cam.z = player.z - f.z * dist;
+      },
+      shoveCop() {
+        stars = Math.max(stars, 2);
+        let c = cops.find((o) => o.alive && o.kind === 'police');
+        if (!c) c = spawnCop('police');
+        c.alive = true;
+        c.mesh.visible = true;
+        c.disableT = 0;
+        c.spinT = 0;
+        c.hp = 80;
+        c.x = player.x;
+        c.z = player.z - 1.05;
+        c.vx = 0;
+        c.vz = 24;
+        c.yaw = yawToFace(0, 1);
+        c.mesh.position.set(c.x, 0, c.z);
+        c.mesh.rotation.y = c.yaw;
+      },
+    };
   }
 }
 function heistVanScene(sceneGraph) { return sceneGraph; }
@@ -2982,7 +3684,7 @@ async function main() {
   $('rank').textContent = shownRank;
   buildCity();
   const loader = new GLTFLoader();
-  const [car, police, van, bank, safe, casino, npc, pallet] = await Promise.all([
+  const [car, police, van, bank, safe, casino, npc, pallet, bankNew, garage, roadS, roadX, towerA, towerB, shop, hero, props] = await Promise.all([
     loader.loadAsync('assets/player_car.glb'),
     loader.loadAsync('assets/police_car.glb'),
     loader.loadAsync('assets/heist_van.glb'),
@@ -2991,8 +3693,20 @@ async function main() {
     loadOptional(loader, 'assets/casino_museum.glb'),
     loadOptional(loader, 'assets/npc_fixer.glb'),
     loadOptional(loader, 'assets/cash_pallet.glb'),
+    loadOptional(loader, 'assets/bank_exterior.glb'),
+    loadOptional(loader, 'assets/safehouse_garage.glb'),
+    loadOptional(loader, 'assets/road_straight.glb'),
+    loadOptional(loader, 'assets/road_intersection.glb'),
+    loadOptional(loader, 'assets/skyscraper_a.glb'),
+    loadOptional(loader, 'assets/skyscraper_b.glb'),
+    loadOptional(loader, 'assets/shop_block.glb'),
+    loadOptional(loader, 'assets/player_character.glb'),
+    loadOptional(loader, 'assets/street_props.glb'),
   ]);
-  bootVehicles(car, police, van, { bank, safe, casino, npc, pallet });
+  bootVehicles(car, police, van, {
+    bank, safe, casino, npc, pallet,
+    bankNew, garage, roadS, roadX, towerA, towerB, shop, hero, props,
+  });
   $('start').disabled = false;
   $('start').textContent = 'Start';
   if (SKIP_TITLE) {

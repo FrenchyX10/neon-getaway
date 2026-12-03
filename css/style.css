@@ -484,7 +484,34 @@ h2 { margin: 18px 0 6px; font-size: 15px; letter-spacing: 0.16em; color: var(--m
   background: rgba(61, 240, 255, 0.38);
 }
 
-#interact-btn { grid-column: 1 / -1; height: 48px; border-color: var(--gold); color: var(--gold); }
+#exit-btn, #interact-btn { grid-column: 1 / -1; height: 48px; }
+#exit-btn { border-color: var(--cyan); color: var(--cyan); }
+#interact-btn { border-color: var(--gold); color: var(--gold); }
+
+#hotbar {
+  position: fixed;
+  z-index: 6;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+#hotbar button {
+  min-width: 108px;
+  height: 42px;
+  border-radius: 999px;
+  background: rgba(8, 12, 24, 0.72);
+  color: var(--ink);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+}
+#hotbar button.on {
+  border-color: var(--gold);
+  color: var(--gold);
+  box-shadow: 0 0 12px rgba(255, 193, 77, 0.35);
+}
+body.touch #hotbar { bottom: calc(168px + env(safe-area-inset-bottom)); }
 
 .icon-btn {
   position: fixed;
