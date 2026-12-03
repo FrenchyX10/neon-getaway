@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 
 // Heading lives in one place. yaw 0 faces world -Z (Three.js object forward).
 // A / left stick increases yaw, which is a left turn when facing -Z.
@@ -1085,10 +1086,12 @@ function updateMarks(dt) {
 
 function makeNPC(def) {
   const g = new THREE.Group();
+  let actor = null;
   if (templates && templates.npc) {
-    const body = templates.npc.clone(true);
-    tintClone(body, def.color, 0.28);
-    g.add(body);
+    actor = cloneActor(templates.npc);
+    tintClone(actor, def.color, 0.28);
+    keepSkin(actor);
+    g.add(actor);
   } else {
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.4, 1.05, 6), lambert(def.color, 0x000000, 0));
     body.position.y = 0.7;
@@ -1100,7 +1103,7 @@ function makeNPC(def) {
   bang.position.y = 2.15;
   g.add(bang);
   scene.add(g);
-  return Object.assign({ mesh: g, bang, phase: Math.random() * 6 }, def);
+  return Object.assign({ mesh: g, actor, bang, phase: Math.random() * 6 }, def);
 }
 
 const NPC_DEFS = [
@@ -2150,11 +2153,20 @@ function updateOnFoot(dt) {
   player.z += player.vz * dt;
   player.y = 0;
   resolvePlayer(false);
-  footBob += Math.abs(sp) > 0.4 ? dt * 11 : 0;
   if (player.foot) {
     player.foot.visible = true;
-    player.foot.position.set(player.x, Math.abs(Math.sin(footBob)) * 0.07, player.z);
     player.foot.rotation.y = player.yaw;
+    if (player.foot.userData.mixer) {
+      player.foot.position.set(player.x, 0, player.z);
+      const moving = Math.abs(sp) > 0.4;
+      playActor(player.foot, !moving ? 'idle' : (sp > 8 ? 'run' : 'walk'), 0.12);
+      const action = player.foot.userData.actions[player.foot.userData.clipName];
+      if (action) action.timeScale = sp < -0.4 ? -1 : 1;
+      player.foot.userData.mixer.update(dt);
+    } else {
+      footBob += Math.abs(sp) > 0.4 ? dt * 11 : 0;
+      player.foot.position.set(player.x, Math.abs(Math.sin(footBob)) * 0.07, player.z);
+    }
   }
   if (player.mesh && parked.active) {
     player.mesh.position.set(parked.x, 0, parked.z);
@@ -2723,12 +2735,20 @@ function setVehicle(id) {
 
 function updateNPCs(dt) {
   for (const n of npcs) {
+    const px = n.x;
+    const pz = n.z;
     if (n.roam) {
       n.phase += dt * 0.45;
       if (n.roam.axis === 'z') n.z = n.roam.base + Math.sin(n.phase) * n.roam.amp;
       else n.x = n.roam.base + Math.sin(n.phase) * n.roam.amp;
     }
+    const speed = dt > 0 ? Math.hypot(n.x - px, n.z - pz) / dt : 0;
+    if (speed > 0.35) n.mesh.rotation.y = yawToFace(n.x - px, n.z - pz);
     n.mesh.position.set(n.x, 0, n.z);
+    if (n.actor && n.actor.userData.mixer) {
+      playActor(n.actor, speed > 0.35 ? 'walk' : 'idle', 0.18);
+      n.actor.userData.mixer.update(dt);
+    }
     n.bang.position.y = 2.15 + Math.sin(gameT * 3 + n.phase) * 0.12;
     n.bang.lookAt(camera.position);
   }
@@ -2769,6 +2789,42 @@ function noteDrift(dt, drifting) {
   if (driftGrace > 0) { driftGrace -= dt; return; }
   if (driftT > 0) settleDrift();
 }
+function keepSkin(root) {
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh || !o.material) return;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of list) m.skinning = true;
+  });
+}
+function cloneActor(template) {
+  if (!template || !template.userData.rigged) return template.clone(true);
+  const mesh = cloneSkeleton(template);
+  const mixer = new THREE.AnimationMixer(mesh);
+  const actions = {};
+  for (const clip of template.userData.clips || []) {
+    actions[clip.name] = mixer.clipAction(clip);
+  }
+  mesh.userData.mixer = mixer;
+  mesh.userData.actions = actions;
+  mesh.userData.clipName = '';
+  if (actions.idle) {
+    actions.idle.play();
+    mesh.userData.clipName = 'idle';
+  }
+  return mesh;
+}
+function playActor(mesh, name, fade) {
+  const actions = mesh && mesh.userData.actions;
+  if (!actions) return;
+  const next = actions[name] || (name === 'run' ? actions.walk : null) || actions.idle;
+  if (!next) return;
+  const key = next.getClip().name;
+  if (mesh.userData.clipName === key) return;
+  const prev = actions[mesh.userData.clipName];
+  next.reset().fadeIn(fade).play();
+  if (prev && prev !== next) prev.fadeOut(fade);
+  mesh.userData.clipName = key;
+}
 function tintClone(root, hex, amount) {
   const tint = new THREE.Color(hex);
   const mix = amount == null ? 0.4 : amount;
@@ -2808,6 +2864,36 @@ function prepareStatic(gltfScene, opt) {
     if (!o.isMesh || !o.material) return;
     o.castShadow = false;
     o.receiveShadow = false;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of list) {
+      if ('metalness' in m && m.metalness > 0.55) m.metalness = 0.22;
+      if ('roughness' in m && m.roughness < 0.35) m.roughness = 0.5;
+    }
+  });
+  return root;
+}
+// Skinned clips stay in bone space. The yaw is an inner group so the outer
+// object's rotation.y can stay the world heading. Do not bake this into geometry.
+function prepareActor(gltf, opt) {
+  const spin = new THREE.Group();
+  spin.add(gltf.scene);
+  spin.rotation.y = opt.yaw || 0;
+  spin.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(spin);
+  const center = box.getCenter(new THREE.Vector3());
+  spin.position.set(-center.x, -box.min.y, -center.z);
+  const size = box.getSize(new THREE.Vector3());
+  const root = new THREE.Group();
+  root.scale.setScalar((opt.height || size.y) / Math.max(size.y, 0.001));
+  root.add(spin);
+  root.userData.rigged = true;
+  root.userData.clips = (gltf.animations || []).filter((clip) => clip.duration >= 0.08);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    o.castShadow = false;
+    o.receiveShadow = false;
+    if (!o.material) return;
     const list = Array.isArray(o.material) ? o.material : [o.material];
     for (const m of list) {
       if ('metalness' in m && m.metalness > 0.55) m.metalness = 0.22;
@@ -3591,7 +3677,9 @@ function bootVehicles(car, police, van, extras) {
   if (bankSrc) templates.bank = prepareStatic(bankSrc.scene, { footprint: extras.bankNew ? 15 : 12.5, yaw: Math.PI });
   if (safeSrc) templates.safe = prepareStatic(safeSrc.scene, { footprint: extras.garage ? 15 : 14, yaw: Math.PI });
   if (extras.casino) templates.casino = prepareStatic(extras.casino.scene, { footprint: 11, yaw: Math.PI });
-  if (extras.npc) templates.npc = prepareStatic(extras.npc.scene, { height: 1.85, yaw: Math.PI });
+  // npc_animated faces +Z: headfront sits in front of Head along +Z. yaw PI maps that onto local -Z.
+  if (extras.npcAnim) templates.npc = prepareActor(extras.npcAnim, { height: 1.85, yaw: Math.PI });
+  else if (extras.npc) templates.npc = prepareStatic(extras.npc.scene, { height: 1.85, yaw: Math.PI });
   if (extras.pallet) templates.pallet = prepareStatic(extras.pallet.scene, { height: 0.95, yaw: 0 });
   if (extras.towerA) templates.towerA = prepareStatic(extras.towerA.scene, { footprint: 8, yaw: 0 });
   if (extras.towerB) templates.towerB = prepareStatic(extras.towerB.scene, { footprint: 8, yaw: 0 });
@@ -3599,7 +3687,9 @@ function bootVehicles(car, police, van, extras) {
   if (extras.roadS) templates.roadStraight = extras.roadS.scene;
   if (extras.roadX) templates.roadCross = extras.roadX.scene;
   if (extras.props) templates.props = extras.props.scene;
-  if (extras.hero) templates.hero = prepareStatic(extras.hero.scene, { height: 1.75, yaw: Math.PI });
+  // player_animated faces +Z: headfront is +Z of Head, and both toe bones sit +Z of the feet. yaw PI maps that onto local -Z.
+  if (extras.heroAnim) templates.hero = prepareActor(extras.heroAnim, { height: 1.75, yaw: Math.PI });
+  else if (extras.hero) templates.hero = prepareStatic(extras.hero.scene, { height: 1.75, yaw: Math.PI });
   mountProps();
   bootLog('sizes car ' + templates.car.userData.length.toFixed(2) + 'x' + templates.car.userData.width.toFixed(2)
     + ' police ' + templates.police.userData.length.toFixed(2)
@@ -3615,7 +3705,7 @@ function bootVehicles(car, police, van, extras) {
   glow.visible = !!save.underglow;
   glow.scale.setScalar(player.width * 0.62);
   scene.add(glow);
-  if (templates.hero) player.foot = templates.hero.clone(true);
+  if (templates.hero) player.foot = cloneActor(templates.hero);
   else player.foot = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.85, 4, 8), lambert(0x203040, 0x3df0ff, 0.25));
   player.foot.visible = false;
   scene.add(player.foot);
@@ -3643,6 +3733,8 @@ function bootVehicles(car, police, van, extras) {
         const g = buildCity.garageDoor;
         return {
           playerMode, onFoot, weapon, x: player.x, z: player.z, yaw: player.yaw,
+          footClip: player.foot ? player.foot.userData.clipName || '' : '',
+          npcClip: npcs[2] && npcs[2].actor ? npcs[2].actor.userData.clipName || '' : '',
           stars, carried, cash, armor, mode, inside: inSafehouse(),
           shop: !$('shop').hidden,
           vault: door ? { x: door.x, z: door.z, hp: door.hp, opened: door.opened } : null,
@@ -3660,6 +3752,25 @@ function bootVehicles(car, police, van, extras) {
         cam.x = player.x - f.x * dist;
         cam.y = player.y + height;
         cam.z = player.z - f.z * dist;
+      },
+      cue(root) {
+        if (!root) return null;
+        const grab = (name) => {
+          const o = root.getObjectByName(name);
+          if (!o) return null;
+          const p = new THREE.Vector3();
+          o.getWorldPosition(p);
+          return [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100, Math.round(p.z * 100) / 100];
+        };
+        return {
+          clip: root.userData.clipName || '',
+          time: root.userData.mixer ? Math.round(root.userData.mixer.time * 1000) / 1000 : 0,
+          arm: grab('LeftForeArm'),
+          leftFoot: grab('LeftFoot'),
+          leftToe: grab('LeftToeBase'),
+          rightFoot: grab('RightFoot'),
+          rightToe: grab('RightToeBase'),
+        };
       },
       shoveCop() {
         stars = Math.max(stars, 2);
@@ -3710,7 +3821,7 @@ async function main() {
   $('rank').textContent = shownRank;
   buildCity();
   const loader = new GLTFLoader();
-  const [car, police, van, bank, safe, casino, npc, pallet, bankNew, garage, roadS, roadX, towerA, towerB, shop, hero, props] = await Promise.all([
+  const [car, police, van, bank, safe, casino, npc, pallet, bankNew, garage, roadS, roadX, towerA, towerB, shop, hero, props, heroAnim, npcAnim] = await Promise.all([
     loader.loadAsync('assets/player_car.glb'),
     loader.loadAsync('assets/police_car.glb'),
     loader.loadAsync('assets/heist_van.glb'),
@@ -3728,10 +3839,13 @@ async function main() {
     loadOptional(loader, 'assets/shop_block.glb'),
     loadOptional(loader, 'assets/player_character.glb'),
     loadOptional(loader, 'assets/street_props.glb'),
+    loadOptional(loader, 'assets/player_animated.glb'),
+    loadOptional(loader, 'assets/npc_animated.glb'),
   ]);
   bootVehicles(car, police, van, {
     bank, safe, casino, npc, pallet,
     bankNew, garage, roadS, roadX, towerA, towerB, shop, hero, props,
+    heroAnim, npcAnim,
   });
   $('start').disabled = false;
   $('start').textContent = 'Start';
