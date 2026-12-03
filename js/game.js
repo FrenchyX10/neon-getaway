@@ -181,6 +181,7 @@ let started = false;
 let mission = null;
 let escort = false;
 let heatTimer = 0;
+let dispatchT = 0;
 let gameT = 0;
 let shake = 0;
 let crashCd = 0;
@@ -267,10 +268,18 @@ if (TOUCH_UI) {
   $('touch').hidden = false;
 }
 
-window.addEventListener('keydown', (e) => {
-  const drive = ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-  if (drive.includes(e.code)) e.preventDefault();
+const MOVE_CODES = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
+  'Space', 'ShiftLeft', 'ShiftRight',
+]);
+function isDriveCode(code) {
+  return code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight';
+}
+function onKeyDown(e) {
+  if (isDriveCode(e.code)) e.preventDefault();
   if (e.repeat) return;
+  if (mode !== 'play' && MOVE_CODES.has(e.code)) return;
   keys.add(e.code);
   if (e.code === 'KeyE') edges.interact = true;
   if (e.code === 'KeyF') edges.exit = true;
@@ -295,9 +304,13 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Digit3') weapon = 3;
     syncFootUi();
   }
-});
-window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
+}
+function onKeyUp(e) {
+  if (isDriveCode(e.code)) e.preventDefault();
+  keys.delete(e.code);
+}
+window.addEventListener('keydown', onKeyDown);
+window.addEventListener('keyup', onKeyUp);
 
 const pointers = new Map();
 function bindHolds() {
@@ -369,7 +382,27 @@ function bindHolds() {
   stick.addEventListener('pointerup', endStick);
   stick.addEventListener('pointercancel', endStick);
 }
+function releaseInput() {
+  keys.clear();
+  held.gas = false;
+  held.brake = false;
+  held.nitro = false;
+  held.fire = false;
+  stickX = 0;
+  mouseFire = false;
+  for (const btn of pointers.values()) btn.classList.remove('pressed');
+  pointers.clear();
+  const knob = $('knob');
+  if (knob) {
+    knob.style.left = '46px';
+    knob.style.top = '46px';
+  }
+}
 bindHolds();
+window.addEventListener('blur', releaseInput);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseInput();
+});
 
 let audio = null;
 function startAudio() {
@@ -1214,6 +1247,7 @@ function inSafehouse() {
 
 let dlg = null;
 function openDialogue(npc) {
+  releaseInput();
   mode = 'dialogue';
   $('dialogue').hidden = false;
   dlg = { npc, node: 'start', i: 0, shown: false, full: '' };
@@ -1301,8 +1335,10 @@ function crash(impact) {
 }
 function bust() {
   settleDrift();
+  releaseInput();
   carried = 0;
   stars = 0;
+  dispatchT = 0;
   escort = false;
   armor = stats().armorMax;
   nitro = Math.max(nitro, 30);
@@ -1353,6 +1389,7 @@ function completeMission() {
   stars = def.stars;
   def.cool = 24;
   heatTimer = 0;
+  dispatchT = 6;
   toast('+$' + def.payout + ' in the trunk. ' + def.stars + '-star heat.');
   chime();
   burst(player.x, 1, player.z, 12);
@@ -1566,6 +1603,7 @@ function updateMission(dt) {
     if (mission.phase === 0 && hypot(player.x - def.x, player.z - def.z) < 3.2) {
       mission.phase = 1;
       escort = true;
+      dispatchT = 6;
       syncHeat();
       setObj('Deliver the witness to the south drop.');
     } else if (mission.phase === 1 && hypot(player.x - def.drop.x, player.z - def.drop.z) < 7) {
@@ -1685,22 +1723,51 @@ function spawnCop(kind) {
   c.spinT = 0;
   c.vx = 0;
   c.vz = 0;
-  for (let n = 0; n < 10; n++) {
-    const ang = Math.random() * Math.PI * 2;
-    const dist = 58 + Math.random() * 24;
-    let x = player.x + Math.cos(ang) * dist;
-    let z = player.z + Math.sin(ang) * dist;
-    x = clamp(Math.round(x / STEP) * STEP, -200, 200);
-    z = clamp(Math.round(z / STEP) * STEP, -200, 200);
-    if (!blocked(x, z, 1.6) && hypot(x - player.x, z - player.z) > 40 && hypot(x, z) > 18) {
-      c.x = x; c.z = z;
-      c.yaw = yawToFace(player.x - x, player.z - z);
-      return c;
+  c.launchT = 3;
+  const spot = copSpawnPoint(c);
+  c.x = spot.x;
+  c.z = spot.z;
+  c.yaw = yawToFace(player.x - spot.x, player.z - spot.z);
+  return c;
+}
+function copSpawnPoint(self) {
+  const soft = [];
+  if (parked.active) soft.push(parked);
+  if (buildCity.vaultDoor) soft.push(buildCity.vaultDoor);
+  const clearOf = (x, z) => {
+    if (hypot(x - player.x, z - player.z) < 90) return false;
+    for (const p of soft) if (hypot(x - p.x, z - p.z) < 28) return false;
+    for (const o of cops) {
+      if (!o.alive || o === self) continue;
+      if (hypot(x - o.x, z - o.z) < 18) return false;
+    }
+    return !blocked(x, z, 1.8);
+  };
+  const spots = [];
+  for (let i = 0; i < ROADS.length; i++) {
+    for (let j = 0; j < ROADS.length; j++) {
+      const x = ROADS[i];
+      const z = ROADS[j];
+      const d = hypot(x - player.x, z - player.z);
+      if (d > 130 || !clearOf(x, z)) continue;
+      spots.push({ x, z, d });
     }
   }
-  c.x = clamp(player.x + 60, -200, 200);
-  c.z = clamp(player.z, -200, 200);
-  return c;
+  if (spots.length) return spots[(Math.random() * spots.length) | 0];
+  let best = null;
+  for (let i = 0; i < ROADS.length; i++) {
+    for (let j = 0; j < ROADS.length; j++) {
+      const x = ROADS[i];
+      const z = ROADS[j];
+      if (!clearOf(x, z) || blocked(x, z, 1.8)) continue;
+      const d = hypot(x - player.x, z - player.z);
+      if (!best || d < best.d) best = { x, z, d };
+    }
+  }
+  if (best) return best;
+  const x = clamp(Math.round((player.x + (player.x >= 0 ? -120 : 120)) / STEP) * STEP, -200, 200);
+  const z = clamp(Math.round(player.z / STEP) * STEP, -200, 200);
+  return { x, z };
 }
 function syncHeat() {
   let policeNeed = 0;
@@ -1712,6 +1779,7 @@ function syncHeat() {
   const live = (kind) => cops.filter((c) => c.alive && c.kind === kind);
   for (const c of live('police').slice(policeNeed)) retireCop(c);
   for (const c of live('swat').slice(swatNeed)) retireCop(c);
+  if (dispatchT > 0) return;
   while (live('police').length < policeNeed) spawnCop('police');
   while (live('swat').length < swatNeed) spawnCop('swat');
 }
@@ -1766,7 +1834,10 @@ function updateCops(dt) {
       const ff = forwardXZ(c.yaw);
       let maxS = (26 + stars * 3) * (c.kind === 'swat' ? 0.8 : 1);
       let accel = 42;
-      if (stars > 0 && dist < 48) {
+      if (c.launchT > 0) {
+        c.launchT -= dt;
+        accel = 28;
+      } else if (stars > 0 && dist < 48) {
         accel = 96;
         maxS = Math.max(maxS, 40 + stars * 3);
         c.vx += (dx / dist) * 58 * dt;
@@ -2370,6 +2441,7 @@ function tryBank() {
   if (stars > 0 && !escort) {
     stars = 0;
     heatTimer = 0;
+    dispatchT = 0;
     clearHazards();
     syncHeat();
     toast('Door down. Heat is gone.');
@@ -2388,7 +2460,13 @@ function tryBank() {
   }
 }
 function updateHeat(dt) {
-  if (stars > 0 && nearestCopDist() > 54 && !inSafehouse()) heatTimer += dt;
+  if (dispatchT > 0) {
+    dispatchT -= dt;
+    if (dispatchT <= 0) {
+      dispatchT = 0;
+      syncHeat();
+    }
+  } else if (stars > 0 && nearestCopDist() > 54 && !inSafehouse()) heatTimer += dt;
   else if (!(inSafehouse() && nearestCopDist() > 20)) heatTimer = Math.max(0, heatTimer - dt);
   if (stars > 0 && heatTimer > 8) {
     stars -= 1;
@@ -2668,6 +2746,7 @@ function openShop() {
     toast('Too hot to open the garage.');
     return;
   }
+  releaseInput();
   mode = 'shop';
   $('shop').hidden = false;
   renderShop();
@@ -2711,6 +2790,7 @@ function fillPause() {
 }
 function openPause() {
   if (!started || mode === 'title' || mode === 'pause' || mode === 'shop' || mode === 'dialogue') return;
+  releaseInput();
   pauseFrom = mode;
   mode = 'pause';
   fillPause();
@@ -3733,6 +3813,8 @@ function bootVehicles(car, police, van, extras) {
         const g = buildCity.garageDoor;
         return {
           playerMode, onFoot, weapon, x: player.x, z: player.z, yaw: player.yaw,
+          dispatch: Math.round(dispatchT * 10) / 10,
+          cops: cops.filter((c) => c.alive).map((c) => ({ x: Math.round(c.x), z: Math.round(c.z), kind: c.kind })),
           footClip: player.foot ? player.foot.userData.clipName || '' : '',
           npcClip: npcs[2] && npcs[2].actor ? npcs[2].actor.userData.clipName || '' : '',
           stars, carried, cash, armor, mode, inside: inSafehouse(),
