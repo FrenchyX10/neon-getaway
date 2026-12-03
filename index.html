@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#07060f">
+  <title>Neon Getaway</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="view"></div>
+  <div id="vignette"></div>
+  <pre id="bootlog"></pre>
+
+  <div class="hud" id="top-left">
+    <div id="cash">$0</div>
+    <div id="carried">Trunk $0</div>
+    <div id="rank">Rookie Driver</div>
+  </div>
+  <div class="hud" id="top-center">
+    <div id="stars"></div>
+    <div id="objective">Drive into a glowing ring to start a job.</div>
+    <div id="power"></div>
+  </div>
+  <canvas id="minimap" width="150" height="150"></canvas>
+  <div id="arrow-wrap" hidden><div id="arrow"></div></div>
+  <div id="bars">
+    <label class="bar-label">ARMOR</label>
+    <div class="bar"><span id="armor-fill"></span></div>
+    <label class="bar-label">NITRO</label>
+    <div class="bar"><span id="nitro-fill"></span></div>
+  </div>
+  <div id="speedo"><div id="speed">0<small> MPH</small></div></div>
+  <div id="combo" hidden>2x</div>
+  <div id="fps">FPS --</div>
+  <div id="toast"></div>
+  <div id="prompt" hidden>E  INTERACT</div>
+  <div id="flash"></div>
+
+  <button id="help-btn" class="icon-btn" type="button">Help</button>
+  <button id="mute-btn" class="icon-btn" type="button">Sound</button>
+
+  <section id="title">
+    <div class="panel">
+      <h1>NEON<br>GETAWAY</h1>
+      <p class="lede">Twelve heists. One green safehouse. Bank the trunk or the city takes it back.</p>
+      <button id="start" type="button" disabled>Loading the city…</button>
+      <div class="help-grid">
+        <div><strong>Drive</strong><br>WASD or arrows. A / D steer.</div>
+        <div><strong>Nitro</strong><br>Space or Shift. Rams hit harder.</div>
+        <div><strong>Turret</strong><br>F auto-aims the nearest cop.</div>
+        <div><strong>Gadgets</strong><br>Q oil, R EMP, G repair, B bribe.</div>
+        <div><strong>Talk / job</strong><br>E near an NPC or a mission ring.</div>
+        <div><strong>Bank loot</strong><br>Lose the tail, roll into the green pad.</div>
+        <div><strong>Stunts</strong><br>Ramps pay air time. A long drift climbs 2x, 3x, 5x and refills nitro.</div>
+        <div><strong>Street</strong><br>Lamps, hydrants, and cones pay on impact. Mystery crates grant a power-up.</div>
+      </div>
+      <p class="lede">On a tablet, a steering stick sits on the left and gas, brake, nitro, and fire sit on the right. Cash and upgrades save in this browser.</p>
+    </div>
+  </section>
+
+  <section id="shop" hidden>
+    <div class="panel">
+      <div id="shop-head">
+        <div>
+          <h2 style="margin-top:0">GARAGE</h2>
+          <div id="shop-cash">$0 banked</div>
+        </div>
+        <button id="shop-close" class="ghost" type="button">Close</button>
+      </div>
+      <h2>VEHICLE UPGRADES</h2>
+      <div id="shop-upgrades"></div>
+      <h2>PAINT, GLOW, VEHICLES</h2>
+      <div id="shop-skins"></div>
+    </div>
+  </section>
+
+  <section id="pause" hidden>
+    <div class="panel">
+      <h2 style="margin-top:0">PAUSED</h2>
+      <p id="pause-rank">Rookie Driver</p>
+      <div id="pause-stats"></div>
+      <div class="help-grid">
+        <div><strong>Drive</strong><br>WASD or arrows. A / D steer. Space is nitro.</div>
+        <div><strong>Fight</strong><br>F turret, Q oil, R EMP, G repair, B bribe.</div>
+        <div><strong>Talk / job</strong><br>E near an NPC or a mission ring.</div>
+        <div><strong>Rank</strong><br>Wrecks, heists, cash earned, and drift time promote you to City Kingpin.</div>
+      </div>
+      <button id="pause-resume" type="button">Resume</button>
+    </div>
+  </section>
+
+  <section id="dialogue" hidden>
+    <div class="panel">
+      <p id="dlg-who">VEX</p>
+      <p id="dlg-text"></p>
+      <div id="dlg-choices"></div>
+    </div>
+  </section>
+
+  <div id="touch" hidden>
+    <div id="stick" class="stick"><div id="knob"></div></div>
+    <div id="actions">
+      <button id="interact-btn" type="button" hidden>TALK / START</button>
+      <button type="button" data-tap="oil">OIL</button>
+      <button type="button" data-tap="emp">EMP</button>
+      <button type="button" data-tap="repair">FIX</button>
+      <button type="button" data-tap="bribe">BRIBE</button>
+      <button type="button" data-hold="brake">BRAKE</button>
+      <button type="button" data-hold="nitro" class="hot">NITRO</button>
+      <button type="button" data-hold="fire" class="hot">FIRE</button>
+      <button type="button" data-hold="gas" class="big">GAS</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/game.js"></script>
+</body>
+</html>
